@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Player Market</title>
+<style>
+:root{color-scheme:light dark}body{margin:0 auto;max-width:760px;padding:16px;font:15px/1.5 system-ui,sans-serif}
+input,button{font:inherit;padding:7px 10px;margin:3px}
+.item{display:flex;gap:10px;align-items:center;border-top:1px solid #8886;padding:8px 0}.item span{flex:1;overflow-wrap:anywhere}
+canvas{background:#fff;border:1px solid #888;max-width:100%;touch-action:none;cursor:crosshair}.item img{width:120px;background:#fff;border:1px solid #888}
+</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style></head><body>
+<h1>Player Market</h1><p id="msg" role="status"></p>
+<div id="auth"><p>Sign in with your Paper Bank account.</p><input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="42"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button></div>
+<div id="app" hidden>
+<p id="who"></p>
+<h2>Create a thing</h2><input id="name" placeholder="What is it?" maxlength="40"><input id="desc" placeholder="Short description" maxlength="120"><input id="price" placeholder="Price ($)" inputmode="decimal"><button id="keep">Create and keep</button><button id="make">Create and sell</button>
+<p>A price is only needed if you sell it.</p>
+<p>Draw art here (optional). A drawing is saved with the thing you create.</p>
+<canvas id="pad" width="400" height="300" aria-label="Drawing pad"></canvas><br>
+<label>Color <input type="color" id="color" value="#000000"></label> <label>Size <input type="range" id="size" min="2" max="30" value="5"></label> <button id="clear">Clear drawing</button>
+<h2>Music maker</h2><div id="keys"></div><p id="tune">♪</p><input id="tname" placeholder="Song name" maxlength="40"><input id="tprice" placeholder="Price ($)"><button id="tplay">Play</button><button id="tclear">Clear</button><button id="tkeep">Keep</button><button id="tsell">Sell</button>
+<h2>Sell code</h2><p>Buyers see the name and description. The code stays locked until they buy it. Keep your own copy.</p>
+<input id="cname" placeholder="Name of your code" maxlength="40"><input id="cdesc" placeholder="What does it do?" maxlength="120"><input id="cprice" placeholder="Price ($)" inputmode="decimal"><br>
+<textarea id="code" rows="8" maxlength="20000" placeholder="Paste your code" style="width:100%;font-family:monospace" spellcheck="false"></textarea><button id="sellcode">Sell code</button>
+<h2>For sale</h2><div id="sale"></div>
+<h2>Your things</h2><div id="own"></div>
+<pre id="viewer" hidden style="border:1px solid #8886;padding:10px;overflow:auto"></pre>
+</div>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',busy=false;
+const fmt=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2}),inc=n=>({'.sv':{increment:n}}),TS={'.sv':'timestamp'};
+const id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. The item may be gone, you may be short on money, or the rules are missing.');return r.json()}
+async function run(f){if(busy)return;busy=true;try{await f();$('#msg').textContent='Done.';await refresh()}catch(e){$('#msg').textContent=e.message}busy=false}
+function cents(v){const c=Math.round(Number(String(v).replace(/[$,]/g,''))*100);if(!(c>0))throw new Error('Enter a price above 0.');return c}
+
+// sold/<id> can only be written once, so a listing can't be bought twice
+const buy=i=>run(async()=>{const x=await api('items/'+i),a=await api('accounts/'+me);if(!x)throw new Error('That was already sold or removed.');
+ if(a.frozen)throw new Error('Your account is frozen.');if(a.balance<x.price)throw new Error('Not enough money.');
+ if(!confirm(`Buy ${x.name} for ${fmt(x.price)}?`))return;
+ const k=id(),r={type:'transfer',from:me,to:x.seller,amt:x.price,note:'Market: '+x.name,ts:TS};
+ await api('','PATCH',{['sold/'+i]:me,['items/'+i]:null,[`owned/${me}/${i}`]:thing(x),
+  [`accounts/${me}/balance`]:inc(-x.price),[`accounts/${x.seller}/balance`]:inc(x.price),[`history/${me}/${k}`]:r,[`history/${x.seller}/${k}`]:r,['ledger/'+k]:r,...(x.img?{[`arts/${artKey(x.img)}/sales/${k}`]:{from:x.seller,to:me,price:x.price}}:{})})});
+const cancel=i=>run(async()=>{const x=await api('items/'+i);if(!x)throw new Error('That was already sold.');
+ await api('','PATCH',{['sold/'+i]:me,['items/'+i]:null,[`owned/${me}/${i}`]:x.codeId===i?null:thing(x)})});
+const resell=(i,x)=>run(async()=>{const v=prompt(`Sell ${x.name} for how much?`);if(v===null)return;const price=cents(v);
+ await api('','PATCH',{[`owned/${me}/${i}`]:null,['items/'+id()]:{...thing(x),price,seller:me}})});
+
+const pad=$('#pad'),g=pad.getContext('2d');let last=null,drawn=false;
+function clearPad(){g.fillStyle='#fff';g.fillRect(0,0,400,300);drawn=false}
+const at=e=>{const r=pad.getBoundingClientRect();return[(e.clientX-r.left)*400/r.width,(e.clientY-r.top)*300/r.height]};
+function stroke(e){if(!last)return;const p=at(e);g.strokeStyle=$('#color').value;g.lineWidth=$('#size').value;g.lineCap='round';g.beginPath();g.moveTo(...last);g.lineTo(...p);g.stroke();last=p;drawn=true}
+pad.onpointerdown=e=>{pad.setPointerCapture(e.pointerId);last=at(e);stroke(e)};pad.onpointermove=stroke;pad.onpointerup=pad.onpointercancel=()=>last=null;
+$('#clear').onclick=clearPad;clearPad();
+const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+const register=img=>img&&api(`arts/${artKey(img)}/og`,'PUT',me).catch(()=>{});
+const art=()=>drawn?pad.toDataURL('image/jpeg',0.8):undefined;
+const thing=x=>({name:x.name,desc:x.desc||'',img:x.img||null,codeId:x.codeId||null,...(x.song?{song:x.song}:{}),...(x.cert?{cert:x.cert}:{})});
+function line(text,label,f,img){const d=h('div',null,'item'),b=h('button',label);b.onclick=f;d.append(h('span',text),b);if(typeof img==='string'&&img.startsWith('data:image/')){const m=h('img');m.src=img;m.alt='Art';d.prepend(m)}return d}
+async function refresh(){const [a,items,own]=await Promise.all([api('accounts/'+me),api('items'),api('owned/'+me)]);
+ $('#who').textContent=`${me}: ${fmt(a.balance||0)}`;
+ const s=Object.entries(items||{}).map(([i,x])=>line(`${x.codeId?'[Code] ':''}${x.name} (${fmt(x.price)}) from ${x.seller}. ${x.desc||''}`,x.seller===me?'Take down':'Buy',()=>x.seller===me?cancel(i):buy(i),x.img));
+ $('#sale').replaceChildren(...(s.length?s:[h('p','Nothing for sale yet.')]));
+ const o=Object.entries(own||{}).map(([i,x])=>line(`${x.name}. ${x.desc||''}`,'Sell',()=>resell(i,x),x.img));
+ Object.entries(own||{}).forEach(([i,x],n)=>{if(!x.codeId)return;const b=h('button','View code');
+  b.onclick=async()=>{try{const c=await api('codes/'+x.codeId),v=$('#viewer');v.textContent=c.code;v.hidden=false;v.scrollIntoView()}catch(e){$('#msg').textContent='Could not open the code. Check the rules.'}};o[n].append(b)});
+ $('#own').replaceChildren(...(o.length?o:[h('p','You have nothing yet.')]))}
+
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#make').onclick=()=>run(async()=>{const name=$('#name').value.trim();if(!name)throw new Error('Say what it is.');
+ await api('items/'+id(),'PUT',{name,desc:$('#desc').value.trim(),price:cents($('#price').value),img:art(),seller:me});await register(art());clearPad();$('#name').value=$('#desc').value=$('#price').value=''});
+$('#keep').onclick=()=>run(async()=>{const name=$('#name').value.trim();if(!name)throw new Error('Say what it is.');
+ await api(`owned/${me}/${id()}`,'PUT',{name,desc:$('#desc').value.trim(),img:art()});await register(art());clearPad();$('#name').value=$('#desc').value=$('#price').value=''});
+let notes='';const showT=()=>$('#tune').textContent='♪'+notes;
+[...'CDEFGABc'].forEach(n=>{const b=h('button',n);b.onclick=()=>{if(notes.length<64){notes+=n;showT();playTune(n)}};$('#keys').append(b)});
+$('#tplay').onclick=()=>playTune(notes);$('#tclear').onclick=()=>{notes='';showT()};
+const song=sell=>run(async()=>{const name=$('#tname').value.trim();if(!name||!notes)throw new Error('Name your song and add notes.');const x={name,desc:'♪'+notes};
+ if(sell)await api('items/'+id(),'PUT',{...x,price:cents($('#tprice').value),seller:me});else await api(`owned/${me}/${id()}`,'PUT',x);notes='';showT();$('#tname').value=''});
+$('#tkeep').onclick=()=>song(false);$('#tsell').onclick=()=>song(true);
+$('#sellcode').onclick=()=>run(async()=>{const name=$('#cname').value.trim(),code=$('#code').value;if(!name||!code.trim())throw new Error('Add a name and the code.');
+ const price=cents($('#cprice').value),i=id();await api('codes/'+i,'PUT',{seller:me,code});
+ await api('items/'+i,'PUT',{name,desc:$('#cdesc').value.trim(),price,seller:me,codeId:i});$('#cname').value=$('#cdesc').value=$('#cprice').value=$('#code').value=''});
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;$('#msg').textContent='';
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(()=>{})},10000)}catch(e){$('#msg').textContent=e.message}};
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

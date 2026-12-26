@@ -1,0 +1,167 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chess</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.5 system-ui,sans-serif}input,button{font:inherit;padding:7px 10px;margin:3px}
+.t{border:1px solid #8886;border-radius:8px;padding:10px;margin:10px 0}.c{background:#fff;color:#111;font-size:22px;min-width:56px;border:2px solid #888;border-radius:6px}.c.r{color:#b00}.c.x{outline:3px solid #0b6b4a;transform:translateY(-6px)}</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style><style>.bd{display:grid;grid-template-columns:repeat(8,1fr);max-width:440px;margin:8px 0}.sq{aspect-ratio:1;display:grid;place-items:center;font-size:min(9vw,40px);cursor:pointer}.lt{background:#eed9b5}.dk{background:#a9784f}.w{color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}.b{color:#111}.last{background:#cdd26a}.sel{background:#f2d34f}.hint{box-shadow:inset 0 0 0 4px #13a074}</style></head><body>
+<h1>Chess</h1><p id="msg" role="status"></p>
+<div id="auth"><p>Sign in with your Paper Bank account.</p><input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="30"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button></div>
+<div id="app" hidden><p id="who"></p><input id="stake" placeholder="Stake ($), 0 for free" inputmode="decimal"><button id="open">New game</button><div id="list"></div><div id="game"></div></div>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',busy=false;
+const fmt=c=>'$'+((c||0)/100).toFixed(2),TS={'.sv':'timestamp'},id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. Check your money and the Firebase rules.');return r.json()}
+async function run(f){if(busy)return;busy=true;try{$('#msg').textContent='';await f();await refresh()}catch(e){$('#msg').textContent=e.message}busy=false}
+const btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b};
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;$('#msg').textContent='';
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(()=>{})},2500)}catch(e){$('#msg').textContent=e.message}};
+let cur='',sel=-1,G=null;
+const PC={k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+const col=p=>p==='.'?'':p<'a'?'w':'b',on=(r,f)=>r>=0&&r<8&&f>=0&&f<8;
+const KN=[[1,2],[2,1],[-1,2],[-2,1],[1,-2],[2,-1],[-1,-2],[-2,-1]],ST=[[1,0],[-1,0],[0,1],[0,-1]],DI=[[1,1],[1,-1],[-1,1],[-1,-1]];
+function attacked(b,i,by){const r=i>>3,f=i%8,is=(y,x,t)=>on(y,x)&&col(b[y*8+x])===by&&t.includes(b[y*8+x].toLowerCase());
+ const pr=r+(by==='w'?1:-1);if(is(pr,f-1,'p')||is(pr,f+1,'p'))return true;
+ if(KN.some(([y,x])=>is(r+y,f+x,'n'))||ST.concat(DI).some(([y,x])=>is(r+y,f+x,'k')))return true;
+ return [[ST,'rq'],[DI,'bq']].some(([ds,t])=>ds.some(([y,x])=>{let a=r+y,c=f+x;while(on(a,c)){if(b[a*8+c]!=='.')return is(a,c,t);a+=y;c+=x}return false}))}
+const check=(b,c)=>attacked(b,b.indexOf(c==='w'?'K':'k'),c==='w'?'b':'w');
+function apply(s,i,j){const b=[...s.board],p=b[i],t=p.toLowerCase();let c=s.castle,ep=-1;
+ b[j]=p;b[i]='.';
+ if(t==='p'){if(j===s.ep)b[j+(p==='P'?8:-8)]='.';if(Math.abs(i-j)===16)ep=(i+j)/2;if(j<8||j>55)b[j]=p==='P'?'Q':'q'}
+ if(t==='k'&&Math.abs(i-j)===2){const from=j>i?i+3:i-4,to=(i+j)/2;b[to]=b[from];b[from]='.'}
+ for(const[sq,l]of[[60,'KQ'],[63,'K'],[56,'Q'],[4,'kq'],[7,'k'],[0,'q']])if(i===sq||j===sq)for(const x of l)c=c.replace(x,'');
+ return{...s,last:[i,j],board:b.join(''),castle:c||'-',ep,turn:s.turn==='w'?'b':'w'}}
+function moves(s,i){const b=s.board,p=b[i],me_=col(p),t=p.toLowerCase(),r=i>>3,f=i%8,out=[];
+ const add=(y,x)=>{if(on(y,x)&&col(b[y*8+x])!==me_)out.push(y*8+x)};
+ if(t==='p'){const d=me_==='w'?-1:1;if(on(r+d,f)&&b[(r+d)*8+f]==='.'){add(r+d,f);if(r===(me_==='w'?6:1)&&b[(r+2*d)*8+f]==='.')add(r+2*d,f)}
+  for(const x of[f-1,f+1])if(on(r+d,x)){const j=(r+d)*8+x;if((col(b[j])&&col(b[j])!==me_)||j===s.ep)out.push(j)}}
+ else if(t==='n'||t==='k'){for(const[y,x]of t==='n'?KN:ST.concat(DI))add(r+y,f+x)}
+ else for(const[y,x]of t==='r'?ST:t==='b'?DI:ST.concat(DI)){let a=r+y,c=f+x;while(on(a,c)){add(a,c);if(b[a*8+c]!=='.')break;a+=y;c+=x}}
+ if(t==='k'&&i===(me_==='w'?60:4)&&!check(b,me_)){const foe=me_==='w'?'b':'w',K=me_==='w'?'K':'k',Q=me_==='w'?'Q':'q',R=me_==='w'?'R':'r';
+  if(s.castle.includes(K)&&b[i+3]===R&&b[i+1]+b[i+2]==='..'&&!attacked(b,i+1,foe))out.push(i+2);
+  if(s.castle.includes(Q)&&b[i-4]===R&&b[i-1]+b[i-2]+b[i-3]==='...'&&!attacked(b,i-1,foe))out.push(i-2)}
+ return out.filter(j=>!check(apply(s,i,j).board,me_))}
+function result(s){const any=[...s.board].some((p,i)=>col(p)===s.turn&&moves(s,i).length);
+ if(!any)return check(s.board,s.turn)?(s.turn==='w'?'b':'w'):'draw';
+ return /^[bn]?$/i.test(s.board.replace(/[.k]/gi,''))?'draw':null}
+// conditional write: fails if someone else changed the game first
+async function tx(t,f){const url=`${base}/chess/${t}.json`,r=await fetch(url,{headers:{'X-Firebase-ETag':'true'}}),tag=r.headers.get('ETag'),x=await r.json();
+ if(!x)throw new Error('That game is gone.');const n=f(x);
+ const w=await fetch(url,{method:'PUT',headers:{'if-match':tag},body:JSON.stringify(n)});if(!w.ok)throw new Error('The game just changed. Try again.');return n}
+async function pay(list,note){const u={};for(const[who,amt]of list){if(!amt)continue;const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};
+ u[`accounts/${who}/balance`]={'.sv':{increment:amt}};u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+ if(Object.keys(u).length)await api('','PATCH',u)}
+async function can(u,n){const a=await api('accounts/'+u);if(a.frozen)throw new Error(u+' is frozen.');if((a.balance||0)<n)throw new Error(u+' does not have enough money.')}
+const end=(x,res)=>({...x,over:res,offer:null,draw:null});
+const payout=x=>pay(x.over==='draw'?[[x.w,x.stake],[x.b,x.stake]]:[[x[x.over],2*x.stake]],'Chess '+(x.over==='draw'?'draw':'win'));
+const change=(f,after)=>run(async()=>{const n=await tx(cur,f);if(after)await after(n)});
+const mine=x=>x.w===me?'w':x.b===me?'b':'';
+const live=x=>{if(x.over||!x.b)throw new Error('The game is not running.');return x};
+function click(i){const x=G,c=mine(x);if(!x.b||x.over||x.turn!==c)return;
+ if(col(x.board[i])===c){sel=i;return draw()}
+ if(sel<0||!moves(x,sel).includes(i))return;const from=sel;sel=-1;
+ change(y=>{live(y);if(y.turn!==c||!moves(y,from).includes(i))throw new Error('That move is no longer legal.');const n=apply(y,from,i),res=result(n);return res?end(n,res):{...n,draw:null}},n=>n.over&&payout(n))}
+function draw(){const x=G,box=$('#game');box.replaceChildren();if(!x)return;const c=mine(x),foe=c==='w'?x.b:x.w;
+ box.append(h('h2',`${x.w} (white) vs ${x.b||'open seat'}`),h('p',`Pot ${fmt(x.stake*(x.b?2:1))}. `+(x.over?(x.over==='draw'?'Draw, stakes returned.':x[x.over]+' wins.'):!x.b?'Waiting for an opponent.':`${x[x.turn]} to move${check(x.board,x.turn)?' (check)':''}.`)));
+ const g=h('div',null,'bd'),hint=sel<0?[]:moves(x,sel);
+ for(let n=0;n<64;n++){const i=c==='b'?63-n:n,p=x.board[i],s=h('div',p==='.'?'':PC[p.toLowerCase()]+'\uFE0E','sq '+((i+(i>>3))%2?'dk':'lt')+(col(p)?' '+col(p):'')+(i===sel?' sel':'')+(hint.includes(i)?' hint':'')+(x.last?.includes(i)?' last':''));s.onclick=()=>click(i);g.append(s)}
+ box.append(g);
+ if(!x.b){if(c)box.append(btn('Cancel game',()=>change(y=>{if(y.b||y.over)throw new Error('Too late.');return end(y,'draw')},n=>pay([[n.w,n.stake]],'Chess refund'))));
+  else box.append(btn(`Join for ${fmt(x.stake)}`,()=>run(async()=>{await can(me,x.stake);await tx(cur,y=>{if(y.b||y.over)throw new Error('Seat taken.');return{...y,b:me}});await pay([[me,-x.stake]],'Chess stake')})));return}
+ if(!c||x.over)return;
+ const amt=h('input');amt.placeholder='Raise by ($)';amt.inputMode='decimal';
+ if(x.offer){if(x.offer.by===me)box.append(h('p',`Raise of ${fmt(x.offer.amt)} each offered.`));
+  else box.append(btn(`Accept raise of ${fmt(x.offer.amt)}`,()=>run(async()=>{const a=x.offer.amt;await can(me,a);await can(foe,a);await tx(cur,y=>{if(!live(y).offer||y.offer.amt!==a)throw new Error('The offer changed.');return{...y,stake:y.stake+a,offer:null}});await pay([[me,-a],[foe,-a]],'Chess raise')})),btn('Decline',()=>change(y=>({...live(y),offer:null}))))}
+ else box.append(amt,btn('Offer raise',()=>{const a=Math.round(Number(amt.value)*100);if(a>0)change(y=>({...live(y),offer:{by:me,amt:a}}))}));
+ box.append(h('br'),x.draw&&x.draw!==me?btn('Accept draw',()=>change(y=>{if(!live(y).draw)throw new Error('The offer is gone.');return end(y,'draw')},payout)):btn(x.draw?'Draw offered':'Offer draw',()=>change(y=>({...live(y),draw:me}))),
+  btn('Resign',()=>{if(sure){sure=false;change(y=>end(live(y),c==='w'?'b':'w'),payout)}else{sure=true;$('#msg').textContent='Press Resign again to confirm.'}}))}
+let sure=false,seen='';
+async function refresh(){const all=await api('chess')||{},a=await api('accounts/'+me);$('#who').textContent=`${me}: ${fmt(a.balance)}`;
+ const x=all[cur]||null,key=JSON.stringify([all,cur,sel]);if(key===seen||document.activeElement?.matches('#game input'))return;seen=key;
+ if(G&&x&&G.board!==x.board)sel=-1;const turn=!!x&&!x.over&&!!x.b&&x[x.turn]===me;if(turn&&G&&G.board!==x.board){try{const a=new AudioContext(),o=a.createOscillator();o.connect(a.destination);o.start();o.stop(a.currentTime+.15)}catch(e){}}document.title=turn?'Your turn! Chess':'Chess';G=x;draw();
+ $('#list').replaceChildren(...Object.entries(all).filter(([,g])=>!g.over||mine(g)).sort().reverse().slice(0,12).map(([t,g])=>btn(`${g.w} vs ${g.b||'?'} · ${fmt(g.stake)}${g.over?' · done':''}`,()=>{cur=t;sel=-1;run(async()=>{})})))}
+$('#open').onclick=()=>run(async()=>{const s=Math.round(Number($('#stake').value||0)*100);if(!(s>=0))throw new Error('Enter a stake of 0 or more.');await can(me,s);const t=id();
+ await api('chess/'+t,'PUT',{w:me,stake:s,turn:'w',castle:'KQkq',ep:-1,board:'rnbqkbnrpppppppp'+'.'.repeat(32)+'PPPPPPPPRNBQKBNR'});await pay([[me,-s]],'Chess stake');cur=t;sel=-1});
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

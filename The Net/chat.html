@@ -1,0 +1,520 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><script src="net.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RoomLink Chat</title>
+<style>
+:root{--bg:#f3f5f7;--card:#fff;--ink:#17202e;--muted:#667085;--line:#d8dee6;--accent:#0b6b5f;--accent-ink:#fff;--mine:#0b6b5f;--mine-ink:#fff;--theirs:#fff;--err:#b42318}
+@media (prefers-color-scheme:dark){:root{--bg:#10151c;--card:#19202a;--ink:#e8edf3;--muted:#93a0b2;--line:#2b3542;--accent:#3cc4af;--accent-ink:#06201b;--mine:#1f8f7e;--mine-ink:#fff;--theirs:#222b37;--err:#ff8a80}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+[hidden]{display:none!important}
+#join{max-width:440px;margin:6vh auto;padding:0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:24px}
+h1{margin:0 0 4px;font-size:24px}
+p.sub{margin:0 0 14px;color:var(--muted)}
+label{display:block;font-weight:600;font-size:13px;margin:12px 0 4px}
+input[type=text],input[type=password],input:not([type]),textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:6px;font:inherit;background:var(--bg);color:var(--ink)}
+input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+button{font:inherit;font-weight:600;padding:10px 16px;border:0;border-radius:6px;background:var(--accent);color:var(--accent-ink);cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);padding:6px 12px;font-weight:500}
+button:disabled{opacity:.5}
+#join button.go{width:100%;margin-top:18px}
+.err{color:var(--err);margin-top:10px;min-height:1.4em}
+.hint{color:var(--muted);font-size:13px}
+#chat{height:100dvh;display:flex;flex-direction:column;max-width:960px;margin:0 auto;background:var(--card);border-left:1px solid var(--line);border-right:1px solid var(--line)}
+header{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header .t{flex:1;min-width:140px}
+header strong{display:block;font-size:16px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#98a2b3;margin-right:6px}
+.dot.on{background:#12b76a}
+.lock{font-size:12px;font-weight:700;color:var(--accent);border:1px solid var(--accent);border-radius:10px;padding:1px 8px;margin-left:8px}
+.tabs{display:flex;gap:4px}
+.tab{background:transparent;color:var(--muted);border:1px solid var(--line);padding:6px 14px}
+.tab.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.tab.ping::after{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:#f04438;margin-left:6px}
+.pane{flex:1;min-height:0;display:flex;flex-direction:column}
+#list{flex:1;overflow-y:auto;padding:16px;display:flex;flex-direction:column;gap:2px;background:var(--bg)}
+.day{align-self:center;color:var(--muted);font-size:12px;margin:12px 0 6px}
+.msg{max-width:78%;display:flex;flex-direction:column}
+.msg.mine{align-self:flex-end;align-items:flex-end}
+.msg .who{font-size:12px;font-weight:700;margin:8px 4px 2px}
+.bubble{padding:8px 12px;border-radius:14px;background:var(--theirs);border:1px solid var(--line);white-space:pre-wrap;word-break:break-word}
+.mine .bubble{background:var(--mine);color:var(--mine-ink);border-color:transparent}
+.msg time{font-size:11px;color:var(--muted);margin:2px 4px}
+.empty{margin:auto;color:var(--muted)}
+form{display:flex;gap:10px;padding:12px 16px;border-top:1px solid var(--line);align-items:flex-end}
+form textarea{resize:none;max-height:120px;min-height:42px}
+#boardPane{background:var(--bg);overflow:auto}
+.tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+.sw{width:26px;height:26px;border-radius:50%;padding:0;border:2px solid var(--line)}
+.sw.on{outline:2px solid var(--accent);outline-offset:2px}
+.tools input[type=range]{width:110px}
+.tools input[type=color]{width:34px;height:30px;padding:0;border:1px solid var(--line);border-radius:6px;background:none}
+.boardWrap{padding:14px 16px}
+canvas{display:block;width:100%;aspect-ratio:16/9;background:#fff;border:1px solid var(--line);border-radius:6px;touch-action:none;cursor:crosshair}
+</style>
+</head>
+<body>
+
+<section id="join">
+  <div class="card">
+    <h1>RoomLink Chat</h1>
+    <p class="sub">Paste your Firebase database link, pick a room, and chat. Everyone using the same link and room name lands in the same conversation, with a shared drawing board.</p>
+    <label for="db">Firebase Realtime Database URL</label>
+    <input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" autocomplete="off" spellcheck="false">
+    <label for="room">Room name</label>
+    <input id="room" placeholder="e.g. study-group" autocomplete="off" maxlength="40">
+    <label for="name">Your name</label>
+    <input id="name" placeholder="e.g. Sam" autocomplete="off" maxlength="30">
+    <label for="pw">Room password (optional)</label>
+    <input id="acctPw" type="password" placeholder="Paper Bank password (optional, for a checkmark)" autocomplete="off">
+    <p class="hint">To sign in, enter your Paper Bank username as your name. Leave this empty to chat as a guest.</p>
+    <label for="pw">Room password</label>
+    <input id="pw" type="password" placeholder="Leave empty for an unencrypted room" autocomplete="off">
+    <p class="hint" style="margin:6px 0 0">With a password, messages and drawings are encrypted on your device before they are sent. The password itself is never sent anywhere; share it with friends separately.</p>
+    <button class="go" id="goBtn">Join chat</button>
+    <div class="err" id="joinErr" role="alert"></div>
+  </div>
+</section>
+
+<section id="chat" hidden>
+  <header>
+    <div class="t"><strong><span id="roomTitle"></span><span class="lock" id="lock" hidden>Encrypted</span></strong><span class="hint"><span class="dot" id="dot"></span><span id="status">Connecting…</span></span></div>
+    <div class="tabs">
+      <button class="tab on" id="tabChat">Chat</button>
+      <button class="tab" id="tabBoard">Board</button>
+    </div>
+    <button class="ghost" id="inviteBtn">Copy invite link</button>
+    <button class="ghost" id="leaveBtn">Leave</button>
+  </header>
+
+  <div class="pane" id="chatPane">
+    <div id="list" aria-live="polite"></div>
+    <form id="form">
+      <textarea id="text" rows="1" placeholder="Type a message (Enter to send, Shift+Enter for a new line)" maxlength="2000"></textarea>
+      <button type="submit" id="sendBtn">Send</button>
+    </form>
+  </div>
+
+  <div class="pane" id="boardPane" hidden>
+    <div class="tools">
+      <span id="swatches"></span>
+      <input type="color" id="colorPick" value="#2563eb" aria-label="Custom color">
+      <label style="margin:0 0 0 6px">Size</label><input type="range" id="size" min="2" max="30" value="5">
+      <button class="ghost" id="penBtn">Pen</button>
+      <button class="ghost" id="eraseBtn">Eraser</button>
+      <button class="ghost" id="undoBtn">Undo mine</button>
+      <button class="ghost" id="clearBtn">Clear board</button>
+      <button class="ghost" id="saveBtn">Save PNG</button>
+    </div>
+    <div class="boardWrap"><canvas id="board" width="1600" height="900"></canvas></div>
+  </div>
+</section>
+
+<script>
+const $ = s => document.querySelector(s);
+const badge = () => { const s = document.createElement('span'); s.textContent = '✔'; s.title = 'Signed in'; s.setAttribute('aria-label', 'signed in'); s.style.cssText = 'display:inline-block;margin-left:4px;width:15px;height:15px;border-radius:50%;background:#0b6b4a;color:#fff;font:700 10px/15px system-ui;text-align:center'; return s; };
+let signed = false;
+const safeStore = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+};
+let uid = safeStore.get('rl_uid');
+if (!uid) { uid = Math.random().toString(36).slice(2) + Date.now().toString(36); safeStore.set('rl_uid', uid); }
+
+let base = '', room = '', me = '', key = null, esMsg = null, esBoard = null;
+const msgs = new Map(), segs = new Map(), drawnLocal = new Set();
+let msgsLive = false, boardLive = false, tab = 'chat';
+
+const roomKey = s => s.trim().toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+const normUrl = u => { u = u.trim().replace(/\/+$/, ''); return /^https:\/\/[^\s/]+\.[^\s]*$/.test(u) ? u : null; };
+const colorFor = s => { let h = 0; for (const c of s) h = (h * 31 + c.charCodeAt(0)) >>> 0; return `hsl(${h % 360} 55% 42%)`; };
+const root = () => `${base}/chat/${room}`;
+
+// ---------- encryption (AES-GCM, key from password via PBKDF2; password never leaves the device) ----------
+const enc = new TextEncoder(), dec = new TextDecoder();
+const b64 = buf => { let s = ''; for (const b of new Uint8Array(buf)) s += String.fromCharCode(b); return btoa(s); };
+const unb64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+async function deriveKey(pw) {
+  const raw = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
+  return crypto.subtle.deriveKey(
+    { name: 'PBKDF2', salt: enc.encode('roomlink:' + base + ':' + room), iterations: 250000, hash: 'SHA-256' },
+    raw, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+}
+async function seal(obj) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(JSON.stringify(obj)));
+  return b64(iv) + '.' + b64(ct);
+}
+async function unseal(s) {
+  const [i, c] = String(s).split('.');
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(i) }, key, unb64(c));
+  return JSON.parse(dec.decode(pt));
+}
+
+// ---------- prefill ----------
+(function prefill() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  $('#db').value = h.get('db') || safeStore.get('rl_db') || '';
+  $('#room').value = h.get('room') || safeStore.get('rl_room') || '';
+  $('#name').value = safeStore.get('rl_name') || '';
+})();
+
+// ---------- join / leave ----------
+async function getJson(url) {
+  const res = await fetch(url);
+  if (res.status === 401 || res.status === 403) throw new Error('The database refused access. Set its rules to allow read and write.');
+  if (!res.ok) throw new Error('Could not reach that database (error ' + res.status + '). Check the URL.');
+  return res.json();
+}
+$('#goBtn').onclick = async () => {
+  const err = $('#joinErr'); err.textContent = '';
+  const b = normUrl($('#db').value), r = roomKey($('#room').value), n = $('#name').value.trim(), pw = $('#pw').value;
+  if (!b) return err.textContent = 'Enter the full https:// Firebase database URL.';
+  if (!r) return err.textContent = 'Enter a room name (letters, numbers, dashes).';
+  if (!n) return err.textContent = 'Enter your name.';
+  if (pw && !(window.crypto && crypto.subtle)) return err.textContent = 'Encryption is not available in this context. Open the file directly or from an https page.';
+  $('#goBtn').disabled = true; $('#goBtn').textContent = 'Connecting…';
+  try {
+    signed = false; uid = safeStore.get('rl_uid') || uid;
+    const apw = $('#acctPw').value, user = n.toLowerCase();
+    if (apw) {
+      const a = /^[a-z0-9_-]{3,20}$/.test(user) ? await getJson(b + '/auth/' + user + '.json') : null;
+      if (!a) throw new Error('No Paper Bank account with that username.');
+      const k = await crypto.subtle.importKey('raw', enc.encode(apw), 'PBKDF2', false, ['deriveBits']);
+      const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode(a.salt), iterations: 100000, hash: 'SHA-256' }, k, 256);
+      if (b64(bits) !== a.hash) throw new Error('Wrong Paper Bank password.');
+      signed = true; uid = 'bank-' + user; $('#acctPw').value = '';
+    }
+    base = b; room = r; me = signed ? user : n; key = null;
+    const check = await getJson(root() + '/check.json');
+    if (check) {
+      if (!pw) throw new Error('This room is password-protected. Enter its password.');
+      key = await deriveKey(pw);
+      try { await unseal(check); } catch (e) { key = null; throw new Error('Wrong password for this room.'); }
+    } else if (pw) {
+      const existing = await getJson(root() + '/messages.json?shallow=true');
+      if (existing) throw new Error('This room already has unencrypted messages. Choose a new room name for an encrypted room.');
+      key = await deriveKey(pw);
+      const put = await fetch(root() + '/check.json', { method: 'PUT', body: JSON.stringify(await seal({ v: 'roomlink' })) });
+      if (!put.ok) throw new Error('Could not create the encrypted room (error ' + put.status + ').');
+      try { await unseal(await getJson(root() + '/check.json')); } catch (e) { key = null; throw new Error('Someone just set a different password for this room. Try again.'); }
+    } else {
+      await getJson(root() + '/messages.json?shallow=true');
+    }
+    safeStore.set('rl_db', base); safeStore.set('rl_room', room); safeStore.set('rl_name', me);
+    $('#pw').value = '';
+    $('#join').hidden = true; $('#chat').hidden = false;
+    $('#roomTitle').textContent = '# ' + room;
+    $('#lock').hidden = !key;
+    showTab('chat'); connect(); $('#text').focus();
+  } catch (e) {
+    err.textContent = e instanceof TypeError ? 'Could not reach that database. Check the URL and your internet connection.' : e.message;
+  }
+  $('#goBtn').disabled = false; $('#goBtn').textContent = 'Join chat';
+};
+$('#leaveBtn').onclick = () => {
+  for (const e of [esMsg, esBoard]) if (e) e.close();
+  esMsg = esBoard = null; key = null; msgs.clear(); segs.clear(); drawnLocal.clear();
+  msgsLive = boardLive = false; $('#list').innerHTML = ''; redrawBoard();
+  $('#chat').hidden = true; $('#join').hidden = false;
+};
+$('#inviteBtn').onclick = async () => {
+  const link = location.href.split('#')[0] + '#db=' + encodeURIComponent(base) + '&room=' + encodeURIComponent(room);
+  try { await navigator.clipboard.writeText(link); $('#inviteBtn').textContent = 'Copied!'; setTimeout(() => $('#inviteBtn').textContent = 'Copy invite link', 1500); }
+  catch (e) { prompt('Copy this invite link:', link); }
+};
+['db', 'room', 'name', 'pw'].forEach(id => $('#' + id).addEventListener('keydown', e => { if (e.key === 'Enter') $('#goBtn').click(); }));
+
+// ---------- tabs ----------
+function showTab(t) {
+  tab = t;
+  $('#chatPane').hidden = t !== 'chat'; $('#boardPane').hidden = t !== 'board';
+  $('#tabChat').classList.toggle('on', t === 'chat'); $('#tabBoard').classList.toggle('on', t === 'board');
+  $('#tab' + (t === 'chat' ? 'Chat' : 'Board')).classList.remove('ping');
+  if (t === 'chat') { const l = $('#list'); l.scrollTop = l.scrollHeight; }
+}
+$('#tabChat').onclick = () => showTab('chat');
+$('#tabBoard').onclick = () => showTab('board');
+
+// ---------- realtime streams ----------
+function setStatus(on) { $('#dot').classList.toggle('on', on); $('#status').textContent = on ? 'Live' : 'Reconnecting…'; }
+function stream(url, handler) {
+  const es = new EventSource(url);
+  let chain = Promise.resolve();
+  const run = (path, data) => { chain = chain.then(() => handler(path, data)).catch(() => {}); };
+  es.onopen = () => setStatus(true);
+  es.onerror = () => setStatus(false);
+  es.addEventListener('put', e => { const { path, data } = JSON.parse(e.data); run(path, data); });
+  es.addEventListener('patch', e => {
+    const { path, data } = JSON.parse(e.data);
+    for (const k in data) run(path.replace(/\/$/, '') + '/' + k, data[k]);
+  });
+  es.addEventListener('cancel', () => { setStatus(false); $('#status').textContent = 'Access denied by database rules'; });
+  return es;
+}
+function connect() {
+  esMsg = stream(root() + '/messages.json?orderBy=%22%24key%22&limitToLast=150', onMsg);
+  esBoard = stream(root() + '/board/segs.json', onSeg);
+}
+const ping = which => { if (tab !== which) $(which === 'chat' ? '#tabChat' : '#tabBoard').classList.add('ping'); };
+
+// ---------- messages ----------
+async function decodeMsg(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (key) {
+    if (typeof raw.e !== 'string') return null;            // plaintext/forged messages are ignored in encrypted rooms
+    try { const o = await unseal(raw.e); return { uid: raw.uid, ts: raw.ts, name: String(o.name || ''), v: o.v === true, text: String(o.text || '') }; }
+    catch (e) { return null; }                              // fails authentication: not written with this room's password
+  }
+  if (raw.e !== undefined || typeof raw.text !== 'string') return null;
+  return raw;
+}
+async function onMsg(path, data) {
+  const parts = path.split('/').filter(Boolean);
+  if (!parts.length) {
+    msgs.clear();
+    if (data && typeof data === 'object') for (const [k, v] of Object.entries(data)) { const m = await decodeMsg(v); if (m) msgs.set(k, m); }
+    msgsLive = true;
+  } else if (parts.length === 1) {
+    if (!data) msgs.delete(parts[0]);
+    else { const m = await decodeMsg(data); if (m) { msgs.set(parts[0], m); if (msgsLive && m.uid !== uid) ping('chat'); } }
+  } else return;
+  scheduleRender();
+}
+let rendering = false;
+function scheduleRender() { if (rendering) return; rendering = true; requestAnimationFrame(() => { rendering = false; render(); }); }
+const dayStr = t => new Date(t).toLocaleDateString([], { weekday: 'long', month: 'short', day: 'numeric' });
+const timeStr = t => new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+function render() {
+  const list = $('#list');
+  const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
+  const items = [...msgs.entries()].map(([k, m]) => ({ k, ...m }))
+    .sort((a, b) => (a.ts || 0) - (b.ts || 0) || (a.k < b.k ? -1 : 1));
+  const frag = document.createDocumentFragment();
+  if (!items.length) { const d = document.createElement('div'); d.className = 'empty'; d.textContent = 'No messages yet. Say hello!'; frag.appendChild(d); }
+  let lastDay = '', lastUid = null;
+  for (const m of items) {
+    const day = m.ts ? dayStr(m.ts) : '';
+    if (day && day !== lastDay) { const d = document.createElement('div'); d.className = 'day'; d.textContent = day; frag.appendChild(d); lastDay = day; lastUid = null; }
+    const mine = m.uid === uid;
+    const wrap = document.createElement('div'); wrap.className = 'msg' + (mine ? ' mine' : '');
+    if ((!mine || m.v === true) && m.uid !== lastUid) {
+      const w = document.createElement('div'); w.className = 'who'; w.textContent = m.name || 'Anonymous'; w.style.color = colorFor(m.uid || m.name || ''); if (m.v === true) w.append(badge());
+      wrap.appendChild(w);
+    }
+    const b = document.createElement('div'); b.className = 'bubble'; b.textContent = m.text; wrap.appendChild(b);
+    if (m.ts) { const t = document.createElement('time'); t.textContent = timeStr(m.ts); wrap.appendChild(t); }
+    frag.appendChild(wrap); lastUid = m.uid;
+  }
+  list.replaceChildren(frag);
+  if (nearBottom) list.scrollTop = list.scrollHeight;
+}
+async function send() {
+  const box = $('#text'), text = box.value.trim();
+  if (!text) return;
+  box.value = ''; box.style.height = 'auto';
+  try {
+    const body = key
+      ? { uid, ts: { '.sv': 'timestamp' }, e: await seal({ name: me, text, v: signed }) }
+      : { uid, name: me, v: signed, text, ts: { '.sv': 'timestamp' } };
+    const r = await fetch(root() + '/messages.json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error();
+    $('#list').scrollTop = $('#list').scrollHeight;
+  } catch (e) { box.value = text; $('#status').textContent = 'Message failed to send. Try again.'; }
+}
+$('#form').addEventListener('submit', e => { e.preventDefault(); send(); });
+$('#text').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+$('#text').addEventListener('input', e => { const t = e.target; t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 120) + 'px'; });
+
+// ---------- shared drawing board ----------
+const cv = $('#board'), ctx = cv.getContext('2d'), W = cv.width, H = cv.height;
+let color = '#2563eb', size = 5, eraser = false;
+const PALETTE = ['#111827', '#dc2626', '#ea580c', '#16a34a', '#2563eb', '#9333ea'];
+PALETTE.forEach(c => {
+  const b = document.createElement('button'); b.className = 'sw'; b.style.background = c; b.setAttribute('aria-label', 'Color ' + c);
+  b.onclick = () => setColor(c); $('#swatches').appendChild(b);
+});
+function setColor(c) { color = c; eraser = false; $('#colorPick').value = c; syncTools(); }
+function syncTools() {
+  document.querySelectorAll('.sw').forEach(b => b.classList.toggle('on', !eraser && b.style.background && rgbToHex(b.style.background) === color.toLowerCase()));
+  $('#penBtn').style.borderColor = eraser ? '' : 'var(--accent)'; $('#eraseBtn').style.borderColor = eraser ? 'var(--accent)' : '';
+}
+function rgbToHex(s) { const m = s.match(/\d+/g); return m ? '#' + m.slice(0, 3).map(n => (+n).toString(16).padStart(2, '0')).join('') : s; }
+$('#colorPick').oninput = e => setColor(e.target.value);
+$('#size').oninput = e => size = +e.target.value;
+$('#penBtn').onclick = () => { eraser = false; syncTools(); };
+$('#eraseBtn').onclick = () => { eraser = true; syncTools(); };
+syncTools();
+
+function drawSeg(s) {
+  const p = s.p;
+  ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.strokeStyle = ctx.fillStyle = s.e ? '#ffffff' : s.c;
+  ctx.lineWidth = s.s;
+  if (p.length < 4) { ctx.beginPath(); ctx.arc(p[0], p[1], s.s / 2, 0, Math.PI * 2); ctx.fill(); return; }
+  ctx.beginPath(); ctx.moveTo(p[0], p[1]);
+  for (let i = 2; i < p.length; i += 2) ctx.lineTo(p[i], p[i + 1]);
+  ctx.stroke();
+}
+function redrawBoard() {
+  ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+  [...segs.entries()].sort((a, b) => a[0] < b[0] ? -1 : 1).forEach(([, s]) => drawSeg(s));
+}
+function cleanSeg(uidv, o) {   // validate anything that came from the network before drawing it
+  if (!o || !Array.isArray(o.p) || o.p.length < 2 || o.p.length > 4000 || !o.p.every(Number.isFinite)) return null;
+  if (typeof o.c !== 'string' || !/^#[0-9a-f]{6}$/i.test(o.c)) return null;
+  return { uid: uidv, sid: String(o.sid || ''), cid: String(o.cid || ''), c: o.c, s: Math.min(90, Math.max(1, +o.s || 4)), e: o.e ? 1 : 0, p: o.p };
+}
+async function decodeSeg(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  if (key) {
+    if (typeof raw.e !== 'string') return null;
+    try { return cleanSeg(raw.uid, await unseal(raw.e)); } catch (e) { return null; }
+  }
+  return raw.d ? cleanSeg(raw.uid, raw.d) : null;
+}
+async function onSeg(path, data) {
+  const parts = path.split('/').filter(Boolean);
+  if (!parts.length) {
+    segs.clear();
+    if (data && typeof data === 'object') for (const [k, v] of Object.entries(data)) { const s = await decodeSeg(v); if (s) segs.set(k, s); }
+    boardLive = true; redrawBoard();
+  } else if (parts.length === 1) {
+    if (!data) { segs.delete(parts[0]); redrawBoard(); }
+    else {
+      const s = await decodeSeg(data);
+      if (s) {
+        segs.set(parts[0], s);
+        if (!drawnLocal.has(s.cid)) { drawSeg(s); if (boardLive && s.uid !== uid) ping('board'); }
+      }
+    }
+  }
+}
+async function sendSeg(seg) {
+  try {
+    const body = key ? { uid, e: await seal(seg) } : { uid, d: seg };
+    const r = await fetch(root() + '/board/segs.json', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!r.ok) throw new Error();
+  } catch (e) { $('#status').textContent = 'A drawing stroke failed to send.'; }
+}
+let cur = null;
+const pos = e => { const r = cv.getBoundingClientRect(); return [Math.round((e.clientX - r.left) * W / r.width), Math.round((e.clientY - r.top) * H / r.height)]; };
+function flush(final) {
+  if (!cur) return;
+  const from = Math.max(0, cur.sent - 1), pts = cur.pts.slice(from);
+  if (cur.sent && pts.length < 2 && !final) return;
+  if (!pts.length || (cur.sent && pts.length < 2)) return;
+  const n = ++cur.n, cid = cur.sid + ':' + n;
+  drawnLocal.add(cid);
+  cur.sent = cur.pts.length;
+  sendSeg({ sid: cur.sid, cid, c: cur.c, s: cur.s, e: cur.e, p: pts.flat() });
+}
+cv.addEventListener('pointerdown', e => {
+  if (e.button > 0) return;
+  cv.setPointerCapture(e.pointerId);
+  const p = pos(e);
+  cur = { sid: Math.random().toString(36).slice(2, 10), n: 0, sent: 0, pts: [p], c: color, s: eraser ? size * 3 : size, e: eraser ? 1 : 0 };
+  drawSeg({ c: cur.c, s: cur.s, e: cur.e, p });
+  cur.timer = setInterval(() => flush(false), 200);
+  e.preventDefault();
+});
+cv.addEventListener('pointermove', e => {
+  if (!cur) return;
+  const p = pos(e), last = cur.pts[cur.pts.length - 1];
+  if (Math.hypot(p[0] - last[0], p[1] - last[1]) < 3) return;
+  cur.pts.push(p);
+  drawSeg({ c: cur.c, s: cur.s, e: cur.e, p: [...last, ...p] });
+});
+const endStroke = () => { if (!cur) return; clearInterval(cur.timer); flush(true); cur = null; };
+cv.addEventListener('pointerup', endStroke);
+cv.addEventListener('pointercancel', endStroke);
+
+$('#undoBtn').onclick = async () => {
+  const mine = [...segs.entries()].filter(([, s]) => s.uid === uid).sort((a, b) => a[0] < b[0] ? -1 : 1);
+  if (!mine.length) return;
+  const sid = mine[mine.length - 1][1].sid, patch = {};
+  mine.forEach(([k, s]) => { if (s.sid === sid) patch[k] = null; });
+  await fetch(root() + '/board/segs.json', { method: 'PATCH', body: JSON.stringify(patch) });
+};
+$('#clearBtn').onclick = async () => {
+  if (!confirm('Clear the whole board for everyone in this room?')) return;
+  await fetch(root() + '/board/segs.json', { method: 'DELETE' });
+};
+$('#saveBtn').onclick = () => cv.toBlob(b => {
+  const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = room + '-board.png';
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+});
+redrawBoard();
+</script>
+<script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body>
+</html>

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Poker</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.5 system-ui,sans-serif}input,button{font:inherit;padding:7px 10px;margin:3px}
+.t{border:1px solid #8886;border-radius:8px;padding:10px;margin:10px 0}.c{background:#fff;color:#111;font-size:22px;min-width:56px;border:2px solid #888;border-radius:6px}.c.r{color:#b00}.c.x{outline:3px solid #0b6b4a;transform:translateY(-6px)}</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style></head><body>
+<h1>Five-card draw</h1><p id="msg" role="status"></p>
+<div id="auth"><p>Sign in with your Paper Bank account.</p><input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="42"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button></div>
+<div id="app" hidden><p id="who"></p><p>Everyone pays the same stake. After the deal, pick the cards to swap (once). Best hand takes the pot.</p>
+<input id="stake" placeholder="Stake ($)" inputmode="decimal"><button id="open">Open table</button><div id="tables"></div></div>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',busy=false,picks={},seen='';
+const fmt=c=>'$'+(c/100).toFixed(2),inc=n=>({'.sv':{increment:n}}),TS={'.sv':'timestamp'},id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. The table may have changed, or check your money and rules.');return r.json()}
+async function run(f){if(busy)return;busy=true;try{await f();$('#msg').textContent='';seen='';await refresh()}catch(e){$('#msg').textContent=e.message}busy=false}
+function bank(u,who,amt,note){const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};
+ u[`accounts/${who}/balance`]=inc(amt);u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+async function pay(stake){const a=await api('accounts/'+me);if(a.frozen)throw new Error('Your account is frozen.');if(a.balance<stake)throw new Error('Not enough money.')}
+const join=(t,stake,isNew)=>run(async()=>{await pay(stake);const u={[`poker/${t}/players/${me}/in`]:true};if(isNew)u[`poker/${t}/stake`]=stake;bank(u,me,-stake,'Poker stake');await api('','PATCH',u)});
+const cancel=(t,x)=>run(async()=>{const u={[`poker/${t}/started`]:true,[`poker/${t}/paid`]:true};bank(u,me,x.stake,'Poker refund');await api('','PATCH',u)});
+const deal=(t,names)=>run(async()=>{const d=[];for(let n=0;n<Math.ceil(names.length*10/52);n++)for(let i=0;i<52;i++)d.push(i);
+ for(let i=d.length-1;i>0;i--){const j=crypto.getRandomValues(new Uint32Array(1))[0]%(i+1);[d[i],d[j]]=[d[j],d[i]]}
+ const u={[`poker/${t}/started`]:true};names.forEach((n,i)=>u[`poker/${t}/players/${n}/cards`]=d.slice(i*10,i*10+10));await api('','PATCH',u)});
+
+const R='23456789TJQKA',S='\u2660\u2665\u2666\u2663',NAMES=['High card','Pair','Two pair','Three of a kind','Straight','Flush','Full house','Four of a kind','Straight flush'];
+const final=p=>p.cards.slice(0,5).map((c,i)=>p.swap.includes(i)?p.cards[5+i]:c);
+function score(cards){const n={};cards.forEach(c=>n[c%13]=(n[c%13]||0)+1);
+ let g=Object.entries(n).map(([r,c])=>[c,+r]).sort((a,b)=>b[0]-a[0]||b[1]-a[1]),ranks=g.map(x=>x[1]);
+ const flush=cards.every(c=>Math.floor(c/13)===Math.floor(cards[0]/13)),wheel=ranks.join()==='12,3,2,1,0',straight=wheel||(g.length===5&&ranks[0]-ranks[4]===4);
+ if(wheel)ranks=[3,2,1,0,-1];
+ const cat=straight&&flush?8:g[0][0]===4?7:g[0][0]===3&&g[1][0]===2?6:flush?5:straight?4:g[0][0]===3?3:g[0][0]===2&&g[1][0]===2?2:g[0][0]===2?1:0;
+ let v=cat;for(let i=0;i<5;i++)v=v*15+(ranks[i]??-1)+1;return{v,cat}}
+function betting(x){const names=Object.keys(x.players).sort(),acts=Object.values(x.acts||{}),paid={},out=new Set(),done=new Set();let bet=0,turn=0;
+ const next=()=>{for(let i=0;i<names.length&&out.has(names[turn%names.length]);i++)turn++};
+ for(const a of acts){next();if(a.type==='fold')out.add(a.u);else{paid[a.u]=(paid[a.u]||0)+a.amt;if(a.type==='raise'){bet=paid[a.u];done.clear()}done.add(a.u)}turn++}
+ next();const live=names.filter(n=>!out.has(n));
+ return{live,paid,bet,n:acts.length,turn:names[turn%names.length],pot:x.stake*names.length+Object.values(paid).reduce((a,b)=>a+b,0),over:live.length<2||live.every(n=>done.has(n)&&(paid[n]||0)===bet)}}
+const act=(t,x,type,raise)=>run(async()=>{const b=betting(x),amt=type==='fold'?0:b.bet-(b.paid[me]||0)+(raise||0);if(type==='raise'&&!(raise>0))throw new Error('Enter a raise amount.');if(amt)await pay(amt);
+ const u={[`poker/${t}/acts/${b.n}`]:{u:me,type,amt}};if(amt)bank(u,me,-amt,'Poker bet');await api('','PATCH',u)});
+async function settle(t,x){const B=betting(x);if(!B.over)return;const list=Object.entries(x.players).filter(([n])=>B.live.includes(n)).map(([n,p])=>[n,score(final(p)).v]),best=Math.max(...list.map(l=>l[1])),win=list.filter(l=>l[1]===best);
+ const u={[`poker/${t}/paid`]:true};win.forEach(w=>bank(u,w[0],Math.floor(B.pot/win.length),'Poker win'));await api('','PATCH',u).catch(()=>{})}
+
+const btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b};
+function hand(cards,t,pickable){const d=h('div');cards.forEach((c,i)=>{const s=Math.floor(c/13),b=h('button',R[c%13].replace('T','10')+S[s],'c'+(s===1||s===2?' r':''));
+ if(pickable){const p=picks[t]||(picks[t]=new Set());if(p.has(i))b.classList.add('x');b.onclick=()=>{p.has(i)?p.delete(i):p.add(i);b.classList.toggle('x')}}else b.disabled=true;d.append(b)});return d}
+async function refresh(){const [a,all]=await Promise.all([api('accounts/'+me),api('poker')]);$('#who').textContent=`${me}: ${fmt(a.balance||0)}`;
+ for(const[t,x]of Object.entries(all||{})){const p=Object.values(x.players||{});if(x.started&&!x.paid&&p.length&&p.every(y=>y.swap))await settle(t,x)}
+ const key=JSON.stringify(all);if(key===seen||document.activeElement?.matches('.t input'))return;seen=key;
+ const list=Object.entries(all||{}).filter(([,x])=>x.players&&(!x.paid||x.players[me]?.cards)).sort().reverse().slice(0,8);
+ $('#tables').replaceChildren(...list.map(([t,x])=>{const names=Object.keys(x.players),mine=x.players[me],done=names.every(n=>x.players[n].swap),d=h('div',null,'t');
+  d.append(h('strong',`Stake ${fmt(x.stake)}, pot ${fmt(betting(x).pot)}`),h('div','Players: '+names.join(', ')));
+  if(!x.started){if(!mine){if(names.length<5)d.append(btn('Join',()=>join(t,x.stake)))}else if(names.length>1)d.append(btn('Deal',()=>deal(t,names)));else d.append(h('span','Waiting for players. '),btn('Cancel table',()=>cancel(t,x)))}
+  else if(done&&mine&&!betting(x).over){const B=betting(x),owe=B.bet-(B.paid[me]||0);d.append(hand(final(mine),t),h('div',B.turn===me?`Your turn. To call: ${fmt(owe)}`:'Waiting for '+B.turn));
+   if(B.turn===me){const r=h('input');r.placeholder='Raise by ($)';d.append(btn(owe?'Call':'Check',()=>act(t,x,'call')),r,btn('Raise',()=>act(t,x,'raise',Math.round(Number(r.value)*100))),btn('Fold',()=>act(t,x,'fold')))}}
+  else if(done&&mine){for(const n of betting(x).live){const f=final(x.players[n]);d.append(h('div',`${n}: ${NAMES[score(f).cat]}`),hand(f,t))}}
+  else if(mine?.cards){if(mine.swap)d.append(hand(final(mine),t),h('div','Waiting for the others to swap.'));
+   else d.append(hand(mine.cards.slice(0,5),t,true),btn('Swap picked cards',()=>run(()=>api(`poker/${t}/players/${me}/swap`,'PUT',[...(picks[t]||[])].join('')||'-'))))}
+  return d}))}
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#open').onclick=()=>{const c=Math.round(Number($('#stake').value)*100);if(c>0)join(id(),c,true);else $('#msg').textContent='Enter a stake above 0.'};
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;$('#msg').textContent='';
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(()=>{})},3000)}catch(e){$('#msg').textContent=e.message}};
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

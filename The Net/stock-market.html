@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Paper Exchange</title>
+<style>
+:root{--bg:#eef2f0;--card:#fff;--ink:#14231d;--line:#c9d5cf;--go:#0b6b4a;--bad:#a12b2b;color-scheme:light dark}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1a16;--card:#182621;--ink:#e6efea;--line:#31463d;--go:#4cc295;--bad:#f08a8a}}
+body{margin:0 auto;max-width:860px;padding:16px;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+section{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:14px;margin:12px 0;overflow-x:auto}
+input,button{font:inherit;padding:7px 9px;margin:3px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+button{cursor:pointer;border-color:var(--go);color:var(--go)}
+table{width:100%;border-collapse:collapse}td{padding:5px;border-top:1px solid var(--line)}
+h2{font-size:17px;margin:0 0 8px}.bad{color:var(--bad)}.up{color:var(--go)}#msgs{max-height:180px;overflow:auto}
+</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style></head><body>
+<h1>Paper Exchange</h1><p id="msg" role="status"></p>
+<section id="auth"><h2>Sign in with your Paper Bank account</h2>
+<input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="42"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button>
+<p>No account yet? Make one in Paper Bank first.</p>
+<details><summary>Set up (once, by the bank admin)</summary><p>In Firebase, add these inside <b>"rules"</b>, next to the ones you already have. Keep your existing rules.</p><pre>"market": { ".read": true, ".write": true },
+"stocks": { ".read": true, "$u": { ".write": true,
+  "$s": { ".validate": "newData.val() >= 0" } } },
+"companies": { ".read": true, ".write": true, "$t": {
+  "cash": { ".validate": "newData.val() >= 0" },
+  "shares": { ".validate": "newData.val() >= 0" },
+  "own": { "$u": { ".validate": "newData.val() >= 0" } },
+  "hold": { "$s": { ".validate": "newData.val() >= 0" } } } },
+"chat": { ".read": true, ".write": true }</pre><p>Then get a free API key at finnhub.io and paste it in after signing in.</p></details></section>
+
+<main id="app" hidden>
+<section><h2 id="who"></h2><div id="worth"></div><div id="keyBox" hidden><input id="key" placeholder="Finnhub API key"><button id="saveKey">Save key</button></div></section>
+<section><h2>Market</h2><input id="sym" placeholder="Add a ticker, e.g. KO" maxlength="5"><button id="add">Look up</button><table id="mkt"></table></section>
+<section><h2>Companies</h2><p>Members buy shares to put cash in. Founders invest that cash in stocks, and the share price follows.</p>
+<input id="cn" placeholder="Company name"><input id="ct" placeholder="Ticker" maxlength="5"><input id="cf" placeholder="Co-founder usernames, comma separated" size="32"><button id="found">Start company</button><div id="cos"></div></section>
+<section><h2>Trader chat</h2><input id="room" value="market"><div id="msgs"></div><input id="say" placeholder="Message" size="36"><button id="send">Send</button><p>Open this room name in your chat page, with no room password, to see the same messages.</p></section>
+</main>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',meta={},prices={},cos={},mine={},acct={},busy=false;
+const badge = () => { const s = document.createElement('span'); s.textContent = '✔'; s.title = 'Signed in'; s.setAttribute('aria-label', 'signed in'); s.style.cssText = 'display:inline-block;margin-left:4px;width:15px;height:15px;border-radius:50%;background:#0b6b4a;color:#fff;font:700 10px/15px system-ui;text-align:center'; return s; };
+const TOP=['AAPL','MSFT','NVDA','AMZN','GOOGL','META','TSLA','NFLX','DIS','SPY'];
+const fmt=c=>'$'+(c/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+const inc=n=>({'.sv':{increment:n}}),TS={'.sv':'timestamp'};
+const say=(t,bad)=>{$('#msg').textContent=t;$('#msg').className=bad?'bad':'up'};
+async function api(p,m,b,q){const r=await fetch(`${base}/${p}.json${q||''}`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error(r.status<404?'The database refused that. Check the rules under Set up, or whether there is enough money or shares.':'Database error '+r.status);return r.json()}
+async function run(f){if(busy)return;busy=true;try{await f();say('Done.');await refresh()}catch(e){say(e.message,1)}busy=false}
+
+async function quote(s,force){
+ let p=await api('market/'+s);
+ if((force||!p||Date.now()-p.ts>60000)&&meta.settings?.finnhub){
+  const r=await fetch(`https://finnhub.io/api/v1/quote?symbol=${s}&token=${encodeURIComponent(meta.settings.finnhub)}`);
+  if(r.ok){const q=await r.json();if(q.c>0){p={c:Math.round(q.c*100),dp:q.dp||0,ts:Date.now()};await api('market/'+s,'PATCH',{...p,['h/'+Math.floor(Date.now()/86400000)]:p.c});p.h={...prices[s]?.h,[Math.floor(Date.now()/86400000)]:p.c}}}
+  else if(force)throw new Error('Price service refused. Check the API key or wait a minute.');
+ }
+ if(p)prices[s]=p;else if(force)throw new Error('No price for '+s+'.');
+ return p}
+// trades need a price under 5 minutes old, or one the price service just confirmed
+async function live(s){const p=await quote(s,Date.now()-(prices[s]?.ts||0)>300000);return p.c}
+
+// one atomic write: bank balance, bank history and the extra changes
+function money(u,delta,note){const k=Date.now()+Math.random().toString(36).slice(2,6),r={type:delta<0?'remove':'issue',from:delta<0?me:null,to:delta<0?null:me,amt:Math.abs(delta),note,ts:TS};
+ u[`accounts/${me}/balance`]=inc(delta);u[`history/${me}/${k}`]=r;u[`ledger/${k}`]=r;return api('','PATCH',u)}
+function count(label){const n=Number(prompt(label));if(!Number.isInteger(n)||n<1)throw new Error('Enter a whole number of 1 or more.');return n}
+async function canSpend(c){const a=await api('accounts/'+me);if(a.frozen)throw new Error('Your account is frozen.');if(c>a.balance)throw new Error('Not enough money in your account.')}
+
+const trade=(s,dir)=>run(async()=>{const n=count(`${dir>0?'Buy':'Sell'} how many ${s}?`),c=n*await live(s);
+ if(dir>0)await canSpend(c);else{if(acct.frozen)throw new Error('Your account is frozen.');if(n>(await api(`stocks/${me}/${s}`)||0))throw new Error('You do not own that many.')}
+ await money({[`stocks/${me}/${s}`]:inc(dir*n)},-dir*c,`${dir>0?'Bought':'Sold'} ${n} ${s}`)});
+
+async function price(k,all=cos,depth=0){let v=k.cash||0;for(const[s,q]of Object.entries(k.hold||{}))if(q)v+=q*(s[0]==='@'?(depth>8?0:await price(all[s.slice(1)],all,depth+1)):await live(s));return k.shares?Math.floor(v/k.shares):1000}
+const invest=(t,dir)=>run(async()=>{const all=await api('companies'),k=all[t],p=await price(k,all),_=(()=>{if(dir>0&&p<1)throw new Error('These shares have no value yet.')})(),n=count(`${dir>0?'Buy':'Cash out'} how many ${t} shares at ${fmt(p)}?`),c=n*p;
+ if(dir>0)await canSpend(c);else{if(acct.frozen)throw new Error('Your account is frozen.');if(n>(k.own?.[me]||0))throw new Error('You do not own that many.');if(c>(k.cash||0))throw new Error('The company does not have enough cash. A founder needs to sell some stock first.')}
+ await money({[`companies/${t}/cash`]:inc(dir*c),[`companies/${t}/shares`]:inc(dir*n),[`companies/${t}/own/${me}`]:inc(dir*n)},-dir*c,`${t} company shares x${n}`)});
+const coTrade=(t,dir)=>run(async()=>{const s=(prompt('Which ticker?')||'').trim().toUpperCase();if(!/^[A-Z]{1,5}$/.test(s))throw new Error('Enter a ticker of 1 to 5 letters.');
+ const n=count(`How many ${s}?`),c=n*await live(s),k=await api('companies/'+t);
+ if(dir>0&&c>(k.cash||0))throw new Error('The company does not have enough cash.');if(dir<0&&n>(k.hold?.[s]||0))throw new Error('The company does not own that many.');
+ await api('companies/'+t,'PATCH',{cash:inc(-dir*c),['hold/'+s]:inc(dir*n)})});
+
+// true if company a already owns part of b, directly or through others
+const owns=(all,a,b,d=0)=>d<9&&Object.entries(all[a]?.hold||{}).some(([s,q])=>q&&s[0]==='@'&&(s.slice(1)===b||owns(all,s.slice(1),b,d+1)));
+const coCo=(t,dir)=>run(async()=>{const o=(prompt('Which company ticker?')||'').trim().toUpperCase(),all=await api('companies'),a=all[t],b=all[o];
+ if(!b||o===t)throw new Error('Enter the ticker of another player company.');if(dir>0&&owns(all,o,t))throw new Error(o+' already owns part of '+t+', so this would make a loop.');
+ const p=await price(b,all),n=count(`How many ${o} shares at ${fmt(p)}?`),c=n*p;
+ if(dir>0&&c>(a.cash||0))throw new Error('Your company does not have enough cash.');if(dir<0&&n>(a.hold?.['@'+o]||0))throw new Error('Your company does not own that many.');if(dir<0&&c>(b.cash||0))throw new Error(o+' does not have enough cash to buy them back.');
+ await api('companies','PATCH',{[`${t}/cash`]:inc(-dir*c),[`${t}/hold/@${o}`]:inc(dir*n),[`${o}/cash`]:inc(dir*c),[`${o}/shares`]:inc(dir*n),[`${o}/own/@${t}`]:inc(dir*n)})});
+const addSub=t=>run(async()=>{const name=(prompt('Sub-company name?')||'').trim(),s=(prompt('Its ticker (2 to 5 letters)?')||'').trim().toUpperCase();
+ if(s==='ADS'||!name||!/^[A-Z]{2,5}$/.test(s))throw new Error('Enter a name and a ticker of 2 to 5 letters.');const all=await api('companies')||{};if(all[s])throw new Error('That ticker is taken.');
+ const n=count(`How many $10 shares should ${t} fund it with?`),c=n*1000;if(c>(all[t].cash||0))throw new Error(t+' does not have enough cash.');
+ await api('companies','PATCH',{[s]:{name,parent:t,founders:all[t].founders,cash:c,shares:n,own:{['@'+t]:n}},[`${t}/cash`]:inc(-c),[`${t}/hold/@${s}`]:inc(n)})});
+// one saved price per day, drawn as a small line
+function chart(hist){const v=Object.entries(hist||{}).sort((a,b)=>a[0]-b[0]).slice(-30).map(x=>x[1]);if(v.length<2)return h('small','chart starts tomorrow');
+ const lo=Math.min(...v),span=Math.max(...v)-lo||1,ns='http://www.w3.org/2000/svg',g=document.createElementNS(ns,'svg'),l=document.createElementNS(ns,'polyline');
+ g.setAttribute('width',90);g.setAttribute('height',26);l.setAttribute('points',v.map((y,i)=>`${i*88/(v.length-1)+1},${24-(y-lo)*22/span}`).join(' '));
+ l.setAttribute('fill','none');l.setAttribute('stroke',v[v.length-1]<v[0]?'#c0392b':'#0f8a62');l.setAttribute('stroke-width',2);g.append(l);return g}
+const btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b},row=(...c)=>{const r=h('tr');c.forEach(x=>{const d=h('td');d.append(x);r.append(d)});return r};
+async function refresh(){
+ let owned;[meta,acct,mine,cos,owned]=await Promise.all([api('meta'),api('accounts/'+me),api('stocks/'+me),api('companies'),api('owned/'+me)]);const art=Object.values(owned||{}).filter(x=>x.img?.startsWith('data:image/'));meta=meta||{};mine=mine||{};cos=cos||{};
+ const syms=[...new Set([...TOP,...Object.keys(mine),...Object.keys(prices),...Object.values(cos).flatMap(k=>Object.keys(k.hold||{}).filter(s=>s[0]!=='@'))])];
+ await Promise.all(syms.map(s=>quote(s).catch(()=>{})));
+ let worth=acct.balance||0;for(const s in mine)worth+=mine[s]*(prices[s]?.c||0);
+ const cards=[];for(const[t,k]of Object.entries(cos)){const p=await price(k).catch(()=>null),own=k.own?.[me]||0;if(p)worth+=own*p;
+  const d=h('div',null,'co');const kids=Object.keys(cos).filter(c=>cos[c].parent===t);d.append(h('h3',`${k.name} (${t}) ${p?fmt(p):'price unavailable'}`),h('div',(k.parent?'Subsidiary of '+k.parent+'. ':'')+(kids.length?'Sub-companies: '+kids.join(', '):'')),h('div',`Founders: ${Object.keys(k.founders).join(', ')}. Cash ${fmt(k.cash||0)}. Holds ${Object.entries(k.hold||{}).filter(x=>x[1]).map(x=>x[1]+' '+x[0].replace('@','company ')).join(', ')||'no stock'}. You own ${own} of ${k.shares||0} shares.`),btn('Buy shares',()=>invest(t,1)),btn('Cash out',()=>invest(t,-1)));
+  if(k.founders[me])d.append(btn('Company buys stock',()=>coTrade(t,1)),btn('Company sells stock',()=>coTrade(t,-1)),btn('Buy another company',()=>coCo(t,1)),btn('Sell company shares',()=>coCo(t,-1)),btn('Add sub-company',()=>addSub(t)));if(k.logo?.startsWith('data:image/')){const m=h('img');m.src=k.logo;m.alt='Logo';m.style.cssText='width:64px;background:#fff;border-radius:8px';d.prepend(m)}
+  if(k.founders[me]&&art.length){const sel=h('select');sel.append(new Option('Set logo from your art',''),...art.map((x,n)=>new Option(x.name,n)));sel.onchange=()=>{if(sel.value!=='')run(()=>api(`companies/${t}/logo`,'PUT',art[sel.value].img))};d.append(sel)}cards.push(d)}
+ $('#cos').replaceChildren(...cards);
+ $('#who').textContent=me;$('#worth').textContent=`Cash ${fmt(acct.balance||0)}. Total worth ${fmt(worth)}.`;
+ $('#keyBox').hidden=meta.admin!==me;
+ $('#mkt').replaceChildren(...syms.map(s=>{const p=prices[s],x=h('span');x.append(btn('Buy',()=>trade(s,1)),btn('Sell',()=>trade(s,-1)));
+  return row(s,p?fmt(p.c):'No price yet',chart(p?.h),h('span',p?p.dp.toFixed(2)+'%':'',p&&p.dp<0?'bad':'up'),`You own ${mine[s]||0}`,x)}));
+ const m=await api(`chat/${room()}/messages`,'GET',undefined,'?orderBy=%22%24key%22&limitToLast=30');
+ $('#msgs').replaceChildren(...Object.values(m||{}).filter(x=>x.text).map(x=>{const d=h('div'),n=h('b',x.name);if(x.v===true)n.append(badge());d.append(n,': '+x.text);return d}))}
+const room=()=>$('#room').value.trim().toLowerCase().replace(/[^a-z0-9_-]+/g,'-')||'market';
+
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;say('');
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(e=>say(e.message,1))},20000)}catch(e){say(e.message,1)}};
+$('#saveKey').onclick=()=>run(()=>api('meta/settings/finnhub','PUT',$('#key').value.trim()));
+$('#add').onclick=()=>run(async()=>{const s=$('#sym').value.trim().toUpperCase();if(!/^[A-Z]{1,5}$/.test(s))throw new Error('Enter a ticker of 1 to 5 letters.');await quote(s,true)});
+$('#found').onclick=()=>run(async()=>{const name=$('#cn').value.trim(),t=$('#ct').value.trim().toUpperCase();
+ if(t==='ADS')throw new Error('ADS is reserved for the ad company.');if(!name||!/^[A-Z]{2,5}$/.test(t))throw new Error('Enter a name and a ticker of 2 to 5 letters.');
+ if(await api('companies/'+t))throw new Error('That ticker is taken.');
+ const founders={[me]:true};for(const f of $('#cf').value.toLowerCase().split(',').map(x=>x.trim()).filter(Boolean)){if(!/^[a-z0-9_-]{3,20}$/.test(f)||!await api('accounts/'+f))throw new Error('No account named '+f+'.');founders[f]=true}
+ await api('companies/'+t,'PUT',{name,founders,cash:0,shares:0})});
+$('#send').onclick=()=>run(async()=>{const text=$('#say').value.trim();if(!text)return;await api(`chat/${room()}/messages`,'POST',{uid:'bank-'+me,name:me,v:true,text:text.slice(0,2000),ts:TS});$('#say').value=''});
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

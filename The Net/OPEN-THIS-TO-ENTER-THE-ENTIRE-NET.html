@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Entire Net</title>
+<style>
+:root{color-scheme:light dark}html,body{height:100%;margin:0}body{display:flex;flex-direction:column;font:15px system-ui,sans-serif}
+nav{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px;border-bottom:1px solid #8886}
+button{font:inherit;padding:7px 12px;border:1px solid #0b6b4a;border-radius:6px;background:transparent;color:inherit;cursor:pointer}
+button[aria-pressed=true]{background:#0b6b4a;color:#fff}a{margin-left:auto;color:inherit}
+main{flex:1;min-height:0}iframe{width:100%;height:100%;border:0;display:block}iframe[hidden]{display:none}
+</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+button[hidden]{display:none}
+</style></head><body>
+<nav><strong>The Entire Net</strong><span id="tabs"></span><a id="full" target="_blank">Open this app in its own tab</a></nav>
+<div id="signin" style="padding:6px 8px;display:flex;flex-wrap:wrap;gap:6px;align-items:center"></div>
+<main id="view"></main>
+<script>
+const apps=[['News','news.html'],['Bank','paper-bank.html'],['The Net','the-net.html'],['Chat','chat.html'],['Stocks','stock-market.html'],['Market','market.html'],['Poker','poker.html'],['Chess','chess.html'],['Skills','skills.html'],['Map','map.html'],['Profile','profile.html'],['Weekly','weekly.html'],['Festival','festival.html'],['Studio','studio.html'],['Goals','goals.html'],['Town','town.html'],['Trade','trade.html'],['Business','business.html'],['Street','street.html'],['Credit & CDs','money.html'],['Pixels','pixel-wall.html'],['Ads','ads.html'],['Company','company.html'],['Home','home.html'],['Extras','extras.html'],['Bazaar','bazaar.html'],['Sites','sites.html'],['Court','court.html'],['Terminal','terminal.html'],['Park','park.html'],['Admin','admin.html']];
+const frames={},buttons=[];
+function show(i){
+  const [name,file]=apps[i],src=encodeURI(file);
+  if(!frames[i]){const f=document.createElement('iframe');f.src=src;f.title=name;f.allow='clipboard-write';frames[i]=f;document.getElementById('view').append(f)}
+  for(const k in frames)frames[k].hidden=k!=i;
+  buttons.forEach((b,n)=>b.setAttribute('aria-pressed',n===i));
+  document.getElementById('full').href=src;
+}
+apps.forEach(([name],i)=>{const b=document.createElement('button');b.textContent=name;b.onclick=()=>show(i);buttons.push(b);document.getElementById('tabs').append(b,' ')});
+show(apps.findIndex(x=>x[0]==='Company'));show(0);
+const pk=apps.findIndex(x=>x[0]==='Poker'),tog=document.createElement('button');tog.style.cssText='font-size:11px;padding:2px 7px;font-weight:400;opacity:.75';
+let hide=false;try{hide=localStorage.getItem('net_hidePoker')==='1'}catch(e){}
+function apply(){buttons[pk].hidden=hide;tog.textContent=hide?'Show':'Hide Poker';if(hide&&frames[pk]&&!frames[pk].hidden)show(0)}
+tog.onclick=()=>{hide=!hide;try{localStorage.setItem('net_hidePoker',hide?'1':'0')}catch(e){}apply()};
+document.querySelector('nav').insertBefore(tog,document.getElementById('full'));apply();
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+let session=null;
+const bar=document.getElementById('signin'),store=(k,v)=>{try{v===null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){}},read=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+addEventListener('message',e=>{if(session&&e.data?.net==='ready'&&[...document.querySelectorAll('iframe')].some(f=>f.contentWindow===e.source))e.source.postMessage({net:'session',...session},'*')});
+function reload(){const now=buttons.findIndex(b=>b.getAttribute('aria-pressed')==='true');for(const k in frames){frames[k].remove();delete frames[k]}
+  show(apps.findIndex(x=>x[0]==='Company'));show(now)}
+function draw(msg){bar.replaceChildren();const add=(tag,props)=>{const n=Object.assign(document.createElement(tag),props);bar.append(n,' ');return n};
+  if(session){add('span',{textContent:'Signed in as '+session.u});add('button',{textContent:'Sign out',onclick:()=>{session=null;store('pb_user',null);draw();reload()}});return}
+  const db=add('input',{placeholder:'Database URL',value:read('pb_db'),size:34}),un=add('input',{placeholder:'Username'}),pw=add('input',{placeholder:'Password',type:'password'});
+  const go=add('button',{textContent:'Sign in'});add('span',{textContent:msg||''});
+  pw.onkeydown=e=>{if(e.key==='Enter')go.click()};
+  go.onclick=async()=>{const base=db.value.trim().replace(/\/+$/,''),u=un.value.trim().toLowerCase(),p=pw.value;
+    try{if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw 0;
+      const a=await (await fetch(base+'/auth/'+u+'.json')).json(),enc=new TextEncoder(),key=await crypto.subtle.importKey('raw',enc.encode(p),'PBKDF2',false,['deriveBits']);
+      const bits=await crypto.subtle.deriveBits({name:'PBKDF2',salt:enc.encode(a.salt),iterations:100000,hash:'SHA-256'},key,256);
+      if(btoa(String.fromCharCode(...new Uint8Array(bits)))!==a.hash)throw 0;
+      session={db:base,u,pw:p};store('pb_db',base);store('pb_user',u);draw();reload()}
+    catch(e){draw('Sign-in failed. Check the URL, username and password.')}}}
+draw();
+</script><script>
+// hide tabs the admin has paused
+setInterval(async()=>{const db=session?.db||read('pb_db');if(!db)return;try{const off=await (await fetch(db+'/meta/settings/off.json')).json()||{};buttons.forEach((b,n)=>{const no=!!off[apps[n][0]];b.style.display=no?'none':'';if(no&&b.getAttribute('aria-pressed')==='true')show(0)})}catch(e){}},5000);
+</script><script>
+// pop-up with your newest notifications
+let shown=new Set(),who='';
+async function notify(){if(!session){document.getElementById('note')?.remove();return}if(who!==session.u){who=session.u;shown=new Set()}
+ const get=async p=>(await (await fetch(session.db+'/'+p+'.json')).json())||{},[hist,deals,court,cos]=await Promise.all(['history/'+who,'deals','court','companies'].map(get)),$$=c=>'$'+(c/100).toFixed(2),list=[];
+ for(const[k,d]of Object.entries(deals))if(d.to===who)list.push([k,`${d.from} sent you an offer (Company tab)`]);
+ for(const[k,x]of Object.entries(court))if(x.vs===who&&!x.verdict)list.push(['c'+k,`${x.by} is suing you (Court tab)`]);
+ for(const[t,x]of Object.entries(cos))if(x.staff?.[who]&&!x.staff[who].since)list.push(['j'+t,`Job offer from ${t} (Company tab)`]);
+ Object.entries(hist).filter(([,r])=>r.to===who).sort((a,b)=>a[1].ts-b[1].ts).forEach(([k,r])=>list.push([k,`Received ${$$(r.amt)}: ${r.note||r.from||''}`]));
+ const [bad,hk,boss]=await Promise.all(['hackers','hacks','meta/admin'].map(get));for(const u in bad)list.push(['h'+u+bad[u],`⚠️ ${u} has been declared a HACKER`]);
+ if(boss===who)for(const[k,x]of Object.entries(hk))if(!x.undone)list.push(['k'+k,`ALERT: ${x.by} hacked ${x.vs}. In Terminal: undo ${k}`]);
+ for(const[t,x]of Object.entries(cos))if(x.own?.[who])for(const[k,n]of Object.entries(x.news||{}))list.push(['a'+k,`${t}: ${n.text}`]);
+ for(const[k,v]of Object.entries(await get('invoices')))if(v.to===who)list.push(['i'+k,`${v.co} sent you a bill (Sites tab)`]);
+ window.inbox=list;if(!list.some(([k])=>!shown.has(k)))return;list.forEach(([k])=>shown.add(k));document.getElementById('note')?.remove();
+ const box=document.createElement('div');box.id='note';box.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9998;width:min(300px,80vw);background:#e8f4ff;color:#111;border:2px solid #2873c4;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005';
+ const x=document.createElement('button');x.textContent='Close';x.onclick=()=>box.remove();box.append(x,...list.slice(-5).reverse().map(([,t])=>Object.assign(document.createElement('div'),{textContent:t})));document.body.append(box);setTimeout(()=>box.remove(),20000)}
+setInterval(()=>notify().catch(()=>{}),10000);
+</script><script>
+const th=Object.assign(document.createElement('select'),{title:'Theme'});['Default theme','Dark','Light','Forest','Sunset'].forEach((n,i)=>th.append(new Option(n,i?n:'')));th.value=read('net_theme');
+th.onchange=()=>{store('net_theme',th.value||null);reload()};document.querySelector('nav').append(th);
+</script><script src="menu.js"></script></body></html>

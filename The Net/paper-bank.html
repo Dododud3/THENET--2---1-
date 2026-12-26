@@ -1,0 +1,362 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><script src="net.js"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Paper Bank</title>
+<style>
+:root{--paper:#e6ede0;--card:#f5f8f0;--ink:#12332a;--muted:#587066;--line:#c3d0bd;--gold:#b58a2b;--deep:#12332a;--bad:#a3281d;--ok:#1d6b3f}
+*{box-sizing:border-box}
+body{margin:0;color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--paper) repeating-linear-gradient(135deg,transparent 0 9px,rgba(18,51,42,.035) 9px 10px)}
+[hidden]{display:none!important}
+.wrap{max-width:960px;margin:0 auto;padding:28px 16px 60px}
+h1,h2,.fig{font-family:Georgia,"Times New Roman",serif}
+h1{font-size:34px;margin:6px 0 2px}
+h2{font-size:19px;margin:0 0 12px}
+.sub,.hint{color:var(--muted)}
+.hint{font-size:13px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:4px;padding:20px;box-shadow:0 0 0 4px var(--card),0 0 0 5px var(--line)}
+label{display:block;font-weight:600;font-size:13px;margin:12px 0 4px}
+input,select{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:3px;font:inherit;background:#fff;color:var(--ink)}
+input:focus,select:focus,button:focus-visible,summary:focus-visible{outline:2px solid var(--gold);outline-offset:1px}
+button{font:inherit;font-weight:600;padding:9px 16px;border:0;border-radius:3px;background:var(--deep);color:#f5f8f0;cursor:pointer}
+button.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);padding:5px 10px;font-weight:500;font-size:13px}
+button.danger{color:var(--bad);border-color:var(--bad)}
+button:disabled{opacity:.5;cursor:default}
+.tabs{display:flex;gap:6px;margin:14px 0 2px}
+.tabs button{flex:1;background:transparent;color:var(--muted);border:1px solid var(--line)}
+.tabs button.on{background:var(--deep);color:#f5f8f0;border-color:var(--deep)}
+.err{color:var(--bad);min-height:1.4em;margin-top:10px}
+.go{width:100%;margin-top:14px}
+pre{background:#fff;border:1px solid var(--line);padding:10px;overflow:auto;font-size:12px;margin:8px 0}
+details{margin-top:16px}summary{cursor:pointer;font-weight:600}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:18px}
+header .sp{flex:1}
+.tag{font-size:12px;font-weight:700;border:1px solid var(--gold);color:var(--gold);border-radius:10px;padding:1px 9px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:18px}
+@media(max-width:760px){.grid{grid-template-columns:1fr}}
+.bal{background:var(--deep);color:#f5f8f0;border-color:var(--gold)}
+.bal .fig{font-size:44px;color:#e8c46a;line-height:1.1;margin:4px 0}
+.bal .hint{color:#a9c1b4}
+.full{grid-column:1/-1}
+.row{display:flex;justify-content:space-between;gap:12px;padding:9px 0;border-bottom:1px solid var(--line)}
+.row:last-child{border:0}
+.row small{display:block;color:var(--muted)}
+.amt{font-family:Georgia,serif;font-weight:700;white-space:nowrap}
+.pos{color:var(--ok)}.neg{color:var(--bad)}
+.list{max-height:340px;overflow-y:auto}
+.vault{border-left:5px solid var(--gold)}
+.tw{overflow-x:auto}
+table{width:100%;border-collapse:collapse}
+th,td{text-align:left;padding:8px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+td.acts{display:flex;gap:5px;flex-wrap:wrap}
+.bar{display:flex;gap:10px;flex-wrap:wrap;align-items:flex-end;margin:0 0 14px}
+.bar>div{flex:1;min-width:160px}
+.bar label{margin-top:0}
+.banner{background:#f6e3df;border:1px solid var(--bad);color:var(--bad);padding:8px 12px;border-radius:3px;margin-bottom:12px}
+#toast{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);background:var(--deep);color:#fff;padding:10px 16px;border-radius:3px;max-width:90vw}
+#toast.bad{background:var(--bad)}
+</style>
+</head>
+<body>
+
+<main id="auth" class="wrap" style="max-width:460px">
+  <h1>Paper Bank</h1>
+  <p class="sub">Play money only. The first account created becomes the admin and controls the money.</p>
+  <div class="card">
+    <label for="db">Firebase Realtime Database URL</label>
+    <input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" autocomplete="off" spellcheck="false">
+    <div class="tabs"><button id="tIn" class="on">Sign in</button><button id="tUp">Create account</button></div>
+    <label for="un">Username</label>
+    <input id="un" autocomplete="username" maxlength="20" placeholder="letters, numbers, - and _">
+    <label for="pw">Password</label>
+    <input id="pw" type="password" autocomplete="current-password" placeholder="at least 4 characters">
+    <button class="go" id="goBtn">Sign in</button>
+    <div class="err" id="authErr" role="alert"></div>
+  </div>
+  <details>
+    <summary>Set up Firebase (one time)</summary>
+    <p class="hint">In the Firebase console, create a Realtime Database. Open its Rules tab, paste this, and click Publish. Then copy the URL from the top of the Data tab into the box above. Open this file from your computer or your own website, not inside Claude.</p>
+    <pre id="rules"></pre>
+    <button class="ghost" id="copyRules">Copy rules</button>
+    <p class="hint">These rules stop balances going below zero and let only the very first admin claim stick. Anyone with the database URL and some know-how could still tamper with data, so use this for play money among people you know.</p>
+  </details>
+</main>
+
+<main id="app" class="wrap" hidden>
+  <header>
+    <h1 style="margin:0">Paper Bank</h1><span class="tag" id="role" hidden>Admin</span>
+    <span class="sp"></span><strong id="who"></strong><button class="ghost" id="out">Sign out</button>
+  </header>
+  <div id="frozen" class="banner" hidden>Your account is frozen. You can receive money but not send it.</div>
+  <div class="grid">
+    <section class="card bal"><div class="hint">Your balance</div><div class="fig" id="bal">$0.00</div><div class="hint" id="meta"></div></section>
+    <section class="card">
+      <h2>Send money</h2>
+      <label for="to">To</label><select id="to"></select>
+      <label for="amt">Amount</label><input id="amt" inputmode="decimal" placeholder="0.00" autocomplete="off">
+      <label for="note">Note (optional)</label><input id="note" maxlength="60" autocomplete="off">
+      <button class="go" id="send">Send money</button>
+    </section>
+    <section class="card full"><h2>Your activity</h2><div class="list" id="hist"></div></section>
+    <section class="card full vault" id="vault" hidden>
+      <h2>Admin vault</h2>
+      <div class="bar">
+        <div><label for="start">Starting balance for new accounts ($)</label><input id="start" inputmode="decimal"></div>
+        <button id="saveStart">Save starting balance</button>
+        <button id="payAll">Pay everyone</button>
+      </div>
+      <div class="hint" id="supply" style="margin-bottom:8px"></div>
+      <div class="tw"><table><thead><tr><th>Account</th><th>Balance</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table></div>
+      <h2 style="margin-top:20px">All transactions</h2><div class="list" id="ledger"></div>
+    </section>
+  </div>
+</main>
+<div id="toast" hidden></div>
+
+<script>
+const $=s=>document.querySelector(s);
+const h=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
+const ls={get:k=>{try{return localStorage.getItem(k)}catch(e){return null}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}},del:k=>{try{localStorage.removeItem(k)}catch(e){}}};
+const RULES=`{
+  "rules": {
+    "meta": { ".read": true,
+      "admin": { ".write": "!data.exists()", ".validate": "newData.isString()" },
+      "settings": { ".write": true } },
+    "auth": { "$u": { ".read": true, ".write": true } },
+    "accounts": { ".read": true,
+      "$u": { ".write": true,
+        "balance": { ".validate": "newData.isNumber() && newData.val() >= 0" } } },
+    "history": { ".read": true, ".write": true },
+    "ledger": { ".read": true, ".write": true }
+  }
+}`;
+$('#rules').textContent=RULES;
+$('#copyRules').onclick=()=>navigator.clipboard.writeText(RULES).then(()=>toast('Rules copied'),()=>toast('Select and copy the rules by hand',1));
+
+let base='',me='',adminName=null,timer=null,mode='in',last={};
+const fmt=c=>(c<0?'-':'')+'$'+(Math.abs(c)/100).toLocaleString(undefined,{minimumFractionDigits:2,maximumFractionDigits:2});
+const cents=s=>{const n=Math.round(parseFloat(String(s||'').replace(/[$,]/g,''))*100);return Number.isFinite(n)&&n>=0?n:null};
+const when=t=>t?new Date(t).toLocaleString([],{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'}):'';
+let tt;function toast(m,bad){const t=$('#toast');t.textContent=m;t.className=bad?'bad':'';t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,3200)}
+
+async function api(p,method,body,q){
+  const r=await fetch(`${base}/${p}.json${q||''}`,{method:method||'GET',body:body===undefined?undefined:JSON.stringify(body)});
+  if(r.status===401||r.status===403)throw new Error('The database refused that. Check the rules under "Set up Firebase".');
+  if(!r.ok)throw new Error('Database error '+r.status+'. Check the URL.');
+  return r.json();
+}
+const b64=b=>btoa(String.fromCharCode(...new Uint8Array(b)));
+async function hashPw(pw,salt){
+  const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode(pw),'PBKDF2',false,['deriveBits']);
+  return b64(await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(salt),iterations:100000,hash:'SHA-256'},k,256));
+}
+const TS={'.sv':'timestamp'},inc=n=>({'.sv':{increment:n}});
+const kid=()=>String(Date.now()).padStart(15,'0')+Math.random().toString(36).slice(2,6);
+const rec=o=>({type:o.type,from:o.from||null,to:o.to||null,amt:o.amt,note:o.note||'',ts:TS});
+
+// one atomic write per money movement: balances, both histories and the ledger together
+function addMove(u,o,k){
+  const r=rec(o);
+  if(o.type==='transfer'||o.type==='remove')u[`accounts/${o.from}/balance`]=inc(-o.amt);
+  if(o.type==='transfer'||o.type==='issue')u[`accounts/${o.to}/balance`]=inc(o.amt);
+  if(o.type==='set')u[`accounts/${o.to}/balance`]=o.amt;
+  for(const w of new Set([o.from,o.to]))if(w)u[`history/${w}/${k}`]=r;
+  u[`ledger/${k}`]=r;
+  if(o.type==='issue')u['treasury/balance']=inc(-o.amt);
+  if(o.type==='remove')u['treasury/balance']=inc(o.amt);
+}
+const move=o=>{const u={};addMove(u,o,kid());return api('','PATCH',u)};
+
+// ---------- sign in / create account ----------
+function setMode(m){mode=m;$('#tIn').classList.toggle('on',m==='in');$('#tUp').classList.toggle('on',m==='up');
+  $('#goBtn').textContent=m==='in'?'Sign in':'Create account';$('#pw').autocomplete=m==='in'?'current-password':'new-password';$('#authErr').textContent=''}
+$('#tIn').onclick=()=>setMode('in');$('#tUp').onclick=()=>setMode('up');
+$('#db').value=base;$('#un').value=ls.get('pb_user')||'';
+['db','un','pw'].forEach(i=>$('#'+i).addEventListener('keydown',e=>{if(e.key==='Enter')$('#goBtn').click()}));
+$('#goBtn').onclick=async()=>{
+  const err=$('#authErr');err.textContent='';
+  const url=$('#db').value.trim().replace(/\/+$/,''),u=$('#un').value.trim().toLowerCase(),pw=$('#pw').value;
+  if(!/^https:\/\/[^\s/]+\.[^\s]*$/.test(url))return err.textContent='Enter the full https:// Firebase Realtime Database URL.';
+  if(!/^[a-z0-9_-]{3,20}$/.test(u))return err.textContent='Usernames are 3 to 20 letters, numbers, - or _.';
+  if(pw.length<4)return err.textContent='Use a password of at least 4 characters.';
+  if(!(window.crypto&&crypto.subtle))return err.textContent='This page needs to be opened from a file on your computer or an https site.';
+  $('#goBtn').disabled=true;base=url;
+  try{
+    const ex=await api('auth/'+u);
+    if(mode==='up'){
+      if(ex)throw new Error('That username is taken. Pick another.');
+      const set=await api('meta/settings'),start=set&&Number.isFinite(set.start)?set.start:10000;
+      const salt=b64(crypto.getRandomValues(new Uint8Array(12))),hash=await hashPw(pw,salt);
+      const upd={['auth/'+u]:{salt,hash},['accounts/'+u]:{balance:0,frozen:false,created:TS}};
+      await api('','PATCH',upd);
+      if(start>0)await move({type:'issue',to:u,amt:start,note:'Welcome bonus'}).catch(()=>{});
+      if(!(await api('meta/admin')))try{await api('meta/admin','PUT',u)}catch(e){}
+    }else{
+      if(!ex)throw new Error('No account with that name. Check it, or create one.');
+      if(await hashPw(pw,ex.salt)!==ex.hash)throw new Error('Wrong password.');
+    }
+    ls.set('pb_db',base);ls.set('pb_user',u);$('#pw').value='';enter(u);
+  }catch(e){err.textContent=e instanceof TypeError?'Could not reach that database. Check the URL and your connection.':e.message}
+  $('#goBtn').disabled=false;
+};
+async function enter(u){
+  me=u;last={};$('#auth').hidden=true;$('#app').hidden=false;$('#who').textContent=u;
+  await refresh();clearInterval(timer);timer=setInterval(refresh,3000);
+}
+$('#out').onclick=()=>{clearInterval(timer);me='';$('#app').hidden=true;$('#auth').hidden=false;$('#hist').replaceChildren()};
+if(base&&ls.get('pb_user')&&/^https/.test(base))api('auth/'+ls.get('pb_user')).then(a=>{if(a)enter(ls.get('pb_user'))}).catch(()=>{});
+
+// ---------- live view (polls every 3 seconds) ----------
+function line(r,who){
+  const row=h('div','row'),l=h('div'),out=r.type==='remove'||(r.type==='transfer'&&r.from===who);
+  let t;
+  if(!who)t=r.type==='transfer'?`${r.from} paid ${r.to}`:r.type==='issue'?`Bank issued to ${r.to}`:r.type==='remove'?`Bank removed from ${r.from}`:`Bank set ${r.to} to`;
+  else t=r.type==='transfer'?(out?`Sent to ${r.to}`:`Received from ${r.from}`):r.type==='issue'?'Issued by the bank':r.type==='remove'?'Removed by the bank':'Balance set by the bank';
+  l.append(h('div',0,t));
+  const s=h('small',0,[r.note,when(r.ts)].filter(Boolean).join(' · '));l.append(s);
+  const a=h('div','amt'+(r.type==='set'||!who?'':out?' neg':' pos'),(who&&r.type!=='set'?(out?'-':'+'):'')+fmt(r.amt));
+  row.append(l,a);return row;
+}
+const sorted=o=>Object.entries(o||{}).sort((a,b)=>a[0]<b[0]?1:-1).map(e=>e[1]);
+async function refresh(){
+  if(!me)return;
+  try{
+    const Q='?orderBy=%22%24key%22&limitToLast=';
+    const [acct,meta,hist,names]=await Promise.all([api('accounts/'+me),api('meta'),api('history/'+me,'GET',undefined,Q+'50'),api('accounts','GET',undefined,'?shallow=true')]);
+    if(!acct){toast('This account was removed.',1);return $('#out').click()}
+    adminName=meta&&meta.admin;const isAdmin=adminName===me;
+    $('#bal').textContent=fmt(acct.balance||0);$('#meta').textContent=isAdmin?'You are the bank admin.':adminName?`Bank admin: ${adminName}`:'';
+    $('#role').hidden=!isAdmin;$('#vault').hidden=!isAdmin;$('#frozen').hidden=!acct.frozen;
+    const key=JSON.stringify(hist);
+    if(last.h!==key){last.h=key;const L=sorted(hist).map(r=>line(r,me));$('#hist').replaceChildren(...(L.length?L:[h('p','hint','No activity yet.')]))}
+    const list=Object.keys(names||{}).filter(n=>n!==me).sort();
+    if(last.n!==list.join()){last.n=list.join();const sel=$('#to'),v=sel.value;
+      sel.replaceChildren(...(list.length?list:['(no other accounts yet)']).map(n=>{const o=h('option',0,n);o.value=list.length?n:'';return o}));sel.value=v}
+    if(isAdmin){
+      const [all,led,set]=await Promise.all([api('accounts'),api('ledger','GET',undefined,Q+'60'),api('meta/settings')]);
+      if(document.activeElement!==$('#start'))$('#start').value=((set&&Number.isFinite(set.start)?set.start:10000)/100).toFixed(2);
+      const k2=JSON.stringify([all,led]);
+      if(last.a!==k2){last.a=k2;drawVault(all||{});$('#ledger').replaceChildren(...(Object.keys(led||{}).length?sorted(led).map(r=>line(r,null)):[h('p','hint','No transactions yet.')]))}
+    }
+  }catch(e){if(!(e instanceof TypeError))toast(e.message,1)}
+}
+function drawVault(all){
+  const names=Object.keys(all).sort();let sum=0;const rows=[];
+  for(const n of names){
+    const a=all[n]||{},bal=a.balance||0;sum+=bal;
+    const tr=h('tr'),c1=h('td',0,n+(a.frozen?' (frozen)':'')),c2=h('td','amt',fmt(bal)),c3=h('td','acts');
+    if(n===adminName)c1.append(' ',h('span','tag','Admin'));
+    const b=(t,f,d)=>{const x=h('button','ghost'+(d?' danger':''),t);x.onclick=()=>guard(f);c3.append(x)};
+    b('Issue',()=>adminMove(n,'issue'));b('Remove',()=>adminMove(n,'remove',bal));
+    if(n!==me){
+      b(a.frozen?'Unfreeze':'Freeze',()=>api(`accounts/${n}/frozen`,'PUT',!a.frozen));
+      b('Delete',async()=>{if(!confirm(`Delete ${n} and their ${fmt(bal)}? This cannot be undone.`))return;
+        await api('','PATCH',{['accounts/'+n]:null,['auth/'+n]:null,['history/'+n]:null});toast('Account deleted')},1);
+    }
+    tr.append(c1,c2,c3);rows.push(tr);
+  }
+  $('#rows').replaceChildren(...rows);$('#supply').textContent=`${names.length} account${names.length===1?'':'s'}, ${fmt(sum)} in circulation.`;
+}
+async function guard(f){try{await f();last={};await refresh()}catch(e){toast(e.message,1)}}
+async function adminMove(u,type,bal){
+  const label={issue:`Issue how much to ${u}?`,remove:`Remove how much from ${u}?`,set:`Set ${u}'s balance to:`}[type];
+  const v=prompt(label);if(v===null)return;const a=cents(v);
+  if(a===null||(type!=='set'&&a===0))return toast('Enter a valid amount.',1);
+  if(type==='remove'&&a>bal)return toast(`${u} only has ${fmt(bal)}.`,1);
+  await move({type,to:type==='remove'?null:u,from:type==='remove'?u:null,amt:a,note:'By bank admin'});
+  toast('Done');
+}
+$('#saveStart').onclick=()=>guard(async()=>{const a=cents($('#start').value);if(a===null)throw new Error('Enter a valid amount.');await api('meta/settings/start','PUT',a);toast('Starting balance saved')});
+$('#payAll').onclick=()=>guard(async()=>{
+  const a=cents(prompt('Pay every account how much?'));if(!a)return;
+  const all=await api('accounts')||{},u={};let i=0;
+  for(const n of Object.keys(all))addMove(u,{type:'issue',to:n,amt:a,note:'Paid to everyone'},kid()+'-'+(i++));
+  await api('','PATCH',u);toast('Paid everyone '+fmt(a));
+});
+
+// ---------- send money ----------
+$('#send').onclick=async()=>{
+  const to=$('#to').value,a=cents($('#amt').value);
+  if(!to)return toast('Pick who to pay.',1);
+  if(!a)return toast('Enter an amount above zero.',1);
+  $('#send').disabled=true;
+  try{
+    const [acct,dest]=await Promise.all([api('accounts/'+me),api('accounts/'+to)]);
+    if(!acct||acct.frozen)throw new Error('Your account is frozen.');
+    if(!dest)throw new Error(`${to} no longer has an account.`);
+    if(a>(acct.balance||0))throw new Error(`Not enough money. You have ${fmt(acct.balance||0)}.`);
+    await move({type:'transfer',from:me,to,amt:a,note:$('#note').value.trim()});
+    $('#amt').value=$('#note').value='';toast(`Sent ${fmt(a)} to ${to}`);last={};await refresh();
+  }catch(e){toast(e.message,1)}
+  $('#send').disabled=false;
+};
+</script>
+<script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body>
+</html>

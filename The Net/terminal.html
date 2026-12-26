@@ -1,0 +1,164 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetCoin Terminal</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.5 system-ui,sans-serif}input,button,select{font:inherit;padding:7px 10px;margin:3px;border-radius:9px}button{background:#0f8a62;color:#fff;border:0}.t{border:1px solid #8886;border-radius:12px;padding:10px;margin:10px 0}
+#room{position:relative;height:420px;border:3px solid #865;border-radius:12px;overflow:hidden;background:linear-gradient(#cde3f0 65%,#a9784f 65%)}.f{position:absolute;width:90px;text-align:center;color:#111;font-size:12px;cursor:grab;touch-action:none}.f img{width:100%;pointer-events:none;mix-blend-mode:multiply}.f div{background:#fffc;border-radius:6px}</style></head><body><h1>NetCoin Terminal</h1><p id="msg" role="status"></p><div id="auth"></div><div id="app" hidden><pre id="out" style="background:#07120d;color:#5dff9f;height:380px;overflow:auto;padding:12px;border-radius:12px;white-space:pre-wrap"></pre><input id="cmd" style="width:90%;font-family:monospace" placeholder="Type help" autocomplete="off"></div><script>
+// shared sign-in and database helpers for the Company and Home tabs
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base=get('pb_db').replace(/\/+$/,''),me='',busy=false;
+const fmt=c=>'$'+(c/100).toFixed(2),inc=n=>({'.sv':{increment:n}}),TS={'.sv':'timestamp'},id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+const say=t=>$('#msg').textContent=t,btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b};
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. Check the rules, money and shares.');return r.json()}
+function bank(u,who,amt,note){const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};
+ u[`accounts/${who}/balance`]=inc(amt);u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+async function run(f){if(busy)return;busy=true;try{await f();say('Done.');await refresh()}catch(e){say(e.message)}busy=false}
+$('#auth').innerHTML='<p>Sign in with your Paper Bank account.</p><input id="db" placeholder="Database URL" size="40"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button>';
+$('#db').value=base;$('#un').value=get('pb_user');
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);await refresh();$('#auth').hidden=true;$('#app').hidden=false;say('')}catch(e){say(e.message)}};
+</script><script>
+const out=$('#out'),print=t=>{out.textContent+=t+'\n';out.scrollTop=1e9};let last=0,lastHack=0;
+async function refresh(){if(!out.textContent)print('NetOS 12 (Debian-like). Type help or man thenet.')}
+async function other(u){if(!u||!/^[a-z0-9_-]{3,20}$/.test(u)||u===me||!await api('accounts/'+u))throw new Error('No such player.');return u}
+async function admin(){if(await api('meta/admin')!==me)throw new Error('Permission denied.')}
+const cmds={
+ help:()=>print('help, mine <1-10000>, wallet, send <coins> <user>, top, whoami, ls, cat <file>, clear'),
+ clear:()=>out.textContent='',
+ whoami:async()=>print(me+(await api('hackers/'+me)?' (DECLARED HACKER)':'')),
+ ls:a=>print(a==='-a'?'readme.txt  notes.txt  .secret':'readme.txt  notes.txt'),
+ cat:f=>print({'readme.txt':'Guess the right number to mine 1 coin. Coins cannot be bought.','notes.txt':'Old admin note: "I hid something. Plain ls does not show dot files."','.secret':'hack steal|coin|deface <user> --force\nEvery use alerts the admin. These are real people you play with.'}[f]||'No such file.'),
+ wallet:async()=>print('Coins: '+(await api('btc/'+me)||0)),
+ top:async()=>print(Object.entries(await api('btc')||{}).sort((a,b)=>b[1]-a[1]).slice(0,5).map(x=>x.join(': ')).join('\n')||'Nobody has mined a coin yet.'),
+ mine:async g=>{const n=Number(g);if(!Number.isInteger(n)||n<1||n>10000)throw new Error('Guess a whole number from 1 to 10000.');
+  const x=crypto.getRandomValues(new Uint32Array(1))[0]%10000+1;if(x!==n)return print('Miss. The number was '+x+'.');await api('btc','PATCH',{[me]:inc(1)});print('BLOCK FOUND! You mined 1 coin.')},
+ send:async(a,u)=>{const n=Number(a);if(!Number.isInteger(n)||n<1)throw new Error('send <coins> <user>');await other(u);await api('btc','PATCH',{[me]:inc(-n),[u]:inc(n)});print(`Sent ${n} to ${u}.`)},
+ hack:async(type,u,flag)=>{if(flag!=='--force'||!['steal','coin','deface'].includes(type))throw new Error('Command not recognized.');await other(u);if(Date.now()-lastHack<300000)throw new Error('Wait 5 minutes between hacks.');
+  const i=id(),rec={by:me,vs:u,type,amt:0,ts:TS},p={['hacks/'+i]:rec};
+  if(type==='steal'){rec.amt=Math.min(2500,Math.floor((await api(`accounts/${u}/balance`)||0)/10));if(!rec.amt)throw new Error(u+' has nothing to take.');bank(p,u,-rec.amt,'Hacked');bank(p,me,rec.amt,'Hack')}
+  if(type==='coin'){if(!await api('btc/'+u))throw new Error(u+' has no coins.');rec.amt=1;p['btc/'+u]=inc(-1);p['btc/'+me]=inc(1)}
+  if(type==='deface')p[`homes/${u}/_notes/${i}`]={by:'???',text:'You have been hacked.'};
+  await api('','PATCH',p);lastHack=Date.now();print(`Done. The admin has been alerted.\n\n${u} earned that, and now some of it is gone or damaged. They are a real person in your group.\nType: return ${i}   to make it right.`)},
+ return:async i=>{const x=await api('hacks/'+i);if(!x||x.by!==me)throw new Error('No hack of yours with that id.');await undo(i,x);print('Returned. That was the right thing to do.')},
+ alerts:async()=>{await admin();print(Object.entries(await api('hacks')||{}).map(([i,x])=>`${i}: ${x.by} -> ${x.vs} ${x.type} ${x.amt}${x.undone?' (undone)':''}`).join('\n')||'No hacks.')},
+ undo:async i=>{await admin();const x=await api('hacks/'+i);if(!x)throw new Error('No such hack.');await undo(i,x);print('Undone.')},
+ declare:async u=>{await admin();await other(u);if(await api('hackers/'+u))throw new Error('Already declared.');const [all,bad]=await Promise.all([api('accounts'),api('hackers')]),rest=Object.keys(all).filter(n=>n!==u&&!bad?.[n]),each=Math.floor((all[u].balance||0)/(rest.length||1));
+  const p={['hackers/'+u]:Date.now()};if(each&&rest.length){bank(p,u,-each*rest.length,'Declared a hacker');rest.forEach(n=>bank(p,n,each,'Share from hacker '+u))}await api('','PATCH',p);print(`${u} is now a declared hacker. ${fmt(each)} went to each of ${rest.length} players.`)},
+ pardon:async u=>{await admin();await api('hackers/'+u,'DELETE');print('Pardoned. Money already shared out is not returned.')}};
+async function undo(i,x){if(x.undone)throw new Error('Already undone.');const p={['sold/undo_'+i]:me,[`hacks/${i}/undone`]:true};
+ if(x.type==='steal'){bank(p,x.by,-x.amt,'Hack reversed');bank(p,x.vs,x.amt,'Hack reversed')}if(x.type==='coin'){p['btc/'+x.by]=inc(-1);p['btc/'+x.vs]=inc(1)}if(x.type==='deface')p[`homes/${x.vs}/_notes/${i}`]=null;await api('','PATCH',p)}
+// Debian-style game shell. Every file, tool and "hack" here exists only inside this game.
+const doHack=cmds.hack;delete cmds.hack;
+let cwd='~',root=false,tools=new Set(),listed=false,scan=null,crack=null,opened='',remote='',hist=[],at=0,askPw=null;
+const fs={'~':{'readme.txt':'Guess a number with: mine <1-10000>\nTry: man thenet','.bash_history':'ls /var/backups\ncd /var/backups\ncat admin.bak'},
+ '/var/backups':{'admin.bak':'sudo password is the Linux mascot, all lowercase.'},'/etc':{'motd':'Unauthorized access is logged. Seriously.','os-release':'PRETTY_NAME="NetOS 12 (Debian-like)"'},'/usr/share/doc':{'tools.txt':'netscan <user>  finds a port\nkeycrack <user> <port>  guess the PIN\nssh <user>  log in once cracked'}};
+const num=(u,n)=>[...u+new Date().toDateString()].reduce((h,c)=>(h*31+c.charCodeAt(0))%100003,7)%n;
+const need=t=>{if(!tools.has(t))throw new Error(`bash: ${t}: command not found`)};
+Object.assign(cmds,{
+ help:()=>print('help man ls cd pwd cat whoami uname history clear sudo apt\nmine wallet send top\nType fun for 100 more.'),
+ man:p=>print(p==='thenet'?'Some files are hidden (ls -a). Read your own history. Tool notes live in /usr/share/doc.':'No manual entry. Try: man thenet'),
+ pwd:()=>print(cwd==='~'?'/home/'+me:cwd),
+ cd:d=>{d=!d||d==='~'?'~':d;if(!fs[d])throw new Error(`cd: ${d}: No such directory (use full paths)`);cwd=d},
+ ls:(a,b)=>{const dir=[a,b].find(x=>x&&x[0]!=='-')||cwd;if(!fs[dir])throw new Error('ls: no such directory');print(Object.keys(fs[dir]).filter(f=>f[0]!=='.'||/a/.test(a||'')).join('  '))},
+ cat:f=>{if(!f)throw new Error('cat: missing file');const k=f.lastIndexOf('/'),dir=k<0?cwd:f.slice(0,k),v=fs[dir]?.[f.slice(k+1)];if(v===undefined)throw new Error(`cat: ${f}: No such file or directory`);print(v)},
+ uname:()=>print('Linux thenet 6.1.0-game x86_64 GNU/Linux'),
+ history:()=>print(hist.map((l,n)=>n+1+'  '+l).join('\n')),
+ sudo:async(...a)=>{if(!a.length)throw new Error('usage: sudo <command>');if(root)return exec(a);askPw=a;$('#cmd').type='password';print('[sudo] password for '+me+':')},
+ apt:(verb,...p)=>{if(!root)throw new Error('E: Permission denied. Are you root?');if(verb==='update'){listed=true;return print('Hit:1 http://deb.thenet bookworm InRelease\nReading package lists... Done')}
+  if(verb!=='install'||!p.length)throw new Error('usage: apt update | apt install <package>');if(!listed)throw new Error('E: Unable to locate package. Run apt update first.');for(const n of p){if(!['netscan','keycrack'].includes(n))throw new Error('E: Unable to locate package '+n);tools.add(n);print('Setting up '+n+' (1.0) ...')}},
+ netscan:async u=>{need('netscan');await other(u);scan={u,port:1000+num(u,9000)};print(`Scanning 10.0.${num(u,250)}.${num(u+'x',250)}\nPORT      STATE\n${scan.port}/tcp  open   vault\nPorts change every day.`)},
+ keycrack:async(u,port)=>{need('keycrack');await other(u);if(scan?.u!==u||Number(port)!==scan.port)throw new Error('keycrack: connection refused. Scan the target first.');
+  crack={u,pin:String(crypto.getRandomValues(new Uint32Array(1))[0]%10000).padStart(4,'0'),left:8};print('4-digit PIN. You have 8 tries: try <pin>')},
+ try:g=>{if(!crack)throw new Error('try: nothing to crack');if(!/^\d{4}$/.test(g||''))throw new Error('try: enter 4 digits');if(g===crack.pin){opened=crack.u;crack=null;return print('ACCESS KEY FOUND. Now: ssh '+opened)}
+  const P=[...crack.pin],G=[...g],exact=G.filter((c,n)=>c===P[n]).length,same=[...new Set(G)].reduce((t,c)=>t+Math.min(G.filter(x=>x===c).length,P.filter(x=>x===c).length),0);
+  if(!--crack.left){crack=null;return print('Locked out. Scan and start again.')}print(`${exact} right place, ${same-exact} wrong place. ${crack.left} tries left.`)},
+ ssh:async u=>{if(!u||u!==opened)throw new Error('ssh: Permission denied (publickey,password).');remote=u;opened='';print(`Welcome to ${u}'s computer. These are their real game savings.\nls, cat wallet.txt, take cash, take coin, write, exit`)}});
+const FUN={"joke": "I told my computer I needed a break. It froze.~There are 10 kinds of people: those who get binary and those who don't.", "pun": "I used to be a banker, but I lost interest.", "riddle": "What has keys but opens no locks? Type: answer", "answer": "A keyboard.", "fact": "Honey keeps for a very long time.~An octopus has three hearts.", "quote": "Save first, panic later.", "fortune": "A coin is in your future. Or not.~Someone will visit your house soon.", "8ball": "Yes.~No.~Ask again later.~Very likely.~Doubtful.", "coin": "Heads.~Tails.", "dice": "You rolled 1.~You rolled 2.~You rolled 3.~You rolled 4.~You rolled 5.~You rolled 6.", "d20": "Critical hit!~You rolled 11.~You rolled 7.~Critical fail.", "rps": "I pick rock.~I pick paper.~I pick scissors.", "card": "Ace of spades.~Queen of hearts.~Seven of clubs.~Two of diamonds.", "slots": "🍒 🍒 🍒 Jackpot (of pride)!~🍋 🔔 🍒 No luck.~7️⃣ 7️⃣ 🍋 So close.", "lotto": "Your lucky numbers: 4 8 15 16 23 42", "weather": "Terminal forecast: 100% chance of text.", "sun": "☀️", "rain": "🌧️ 🌧️ 🌧️", "snow": "❄️ ⛄ ❄️", "moon": "🌙", "star": "⭐ Make a wish.", "rainbow": "🌈", "rocket": "🚀 3... 2... 1... liftoff!", "ufo": "🛸 They looked at your code and left.", "alien": "👽 Take me to your admin.", "robot": "🤖 BEEP. I AM NOT A HACKER.", "ghost": "👻 boo", "zombie": "🧟 braaains... or RAM", "dragon": "🐉 The dragon guards 1 coin. It will not share.", "unicorn": "🦄", "meow": "🐱 meow", "dog": "🐶 woof", "cow": "🐮 moo", "duck": "🦆 quack. Have you tried explaining the bug to me?", "frog": "🐸 ribbit", "pig": "🐷 oink", "fox": "🦊 What does it say? Nobody knows.", "owl": "🦉 whooo", "bee": "🐝 bzzz", "fish": "><(((º>", "shark": "🦈 doo doo", "whale": "🐳", "penguin": "🐧 Tux says hi. Is that a clue?", "snake": "~~~~:>", "turtle": "🐢 ...still loading...", "crab": "🦀 snip snip", "pizza": "🍕 Delivered to /dev/mouth.", "taco": "🌮", "cake": "🎂 The cake is real this time.", "cookie": "🍪 Cookie accepted.", "coffee": "☕ Brewing... done. Productivity +1.", "tea": "🍵 Calm restored.", "burger": "🍔", "sushi": "🍣", "donut": "🍩", "icecream": "🍦", "apple": "🍎 An apple a day keeps the bugs away.", "banana": "🍌 For scale.", "make": "make: Nothing to be done for 'sandwich'.", "sl": "🚂💨 You meant ls, didn't you?", "moo": "Have you mooed today?", "vim": "You are now stuck in vim. Just kidding.", "nano": "GNU nano would like you to press ^X.", "emacs": "Great operating system. Needs a text editor.", "exit": "There is no escape. (Switch tabs.)", "reboot": "Rebooting... nah.", "shutdown": "Permission denied by vibes.", "rm": "rm: cannot remove 'friendship': Device or resource busy", "dance": "┗(^0^)┓ ┏(^0^)┛", "party": "🎉🥳🎊", "hug": "🤗 You are doing great, {u}.", "highfive": "✋ *clap*", "wave": "👋 Hi, {u}!", "bow": "🙇", "shrug": "¯\\_(ツ)_/¯", "tableflip": "(╯°□°)╯︵ ┻━┻", "unflip": "┬─┬ ノ( ゜-゜ノ)", "lenny": "( ͡° ͜ʖ ͡°)", "disapprove": "ಠ_ಠ", "love": "❤️", "compliment": "Your typing is impeccable.~That was a great command.", "roast": "You type like you're on a phone.~Even the duck debugs faster.", "echo": "{a}", "shout": "{A}!", "reverse": "{r}", "rot": "{t}", "count": "{n} characters", "yell": "AAAAAAAA", "whisper": "psst... drink some water", "hello": "Hello, {u}.", "bye": "Bye, {u}. The coins will miss you.", "goodnight": "🌙 Sleep well.", "goodmorning": "☀️ Good morning, {u}.", "rank": "You are a certified Terminal Wizard.~You are a Junior Button Presser.", "level": "Level {l} adventurer", "magic": "✨ Nothing happened. Magically.", "abracadabra": "🎩🐇", "credits": "Made by you and your friends, with some help."};
+Object.entries(FUN).forEach(([n,v])=>{cmds[n]=(...w)=>{const a=w.join(' '),o=v.split('~'),pick=n==='snake'?v:o[Math.floor(Math.random()*o.length)];
+ const map={u:me,a,A:a.toUpperCase(),r:[...a].reverse().join(''),t:a.replace(/[a-z]/gi,c=>String.fromCharCode((c<='Z'?90:122)>=(c=c.charCodeAt(0)+13)?c:c-26)),n:a.length,l:1+Math.floor(Math.random()*99)};
+ print((n==='snake'?v:pick).replace(/\{([uaArtnl])\}/g,(m,k)=>map[k]))}});
+cmds.time=()=>print(new Date().toLocaleTimeString());cmds.date=()=>print(new Date().toDateString());
+cmds.fun=()=>print(Object.keys(FUN).concat('time','date').join('  '));
+async function away([c,arg]){
+ if(c==='exit'){remote='';return print('logout')}
+ if(c==='ls')return print('wallet.txt  guestbook');
+ if(c==='cat'&&arg==='wallet.txt')return print(`cash ${fmt(await api(`accounts/${remote}/balance`)||0)}, coins ${await api('btc/'+remote)||0}`);
+ const type=c==='write'?'deface':c==='take'&&arg==='cash'?'steal':c==='take'&&arg==='coin'?'coin':'';if(!type)throw new Error(`bash: ${c}: command not found`);
+ await doHack(type,remote,'--force');remote='';print('Connection closed.')}
+async function exec([c,...a]){if(!Object.hasOwn(cmds,c))throw new Error(`bash: ${c}: command not found`);await cmds[c](...a)}
+const prompt_=()=>remote?`${me}@${remote}:~$`:`${me}@thenet:${cwd}${root?'#':'$'}`;
+$('#cmd').onkeydown=async e=>{const box=$('#cmd');if(e.key==='ArrowUp'||e.key==='ArrowDown'){e.preventDefault();at=Math.max(0,Math.min(hist.length,at+(e.key==='ArrowUp'?-1:1)));box.value=hist[at]||'';return}
+ if(e.key!=='Enter')return;const line=box.value.trim();box.value='';
+ try{if(askPw){const a=askPw;askPw=null;box.type='text';if(line!=='tux')throw new Error('Sorry, try again.');root=true;await exec(a);root=false;return}
+  if(!line)return;hist.push(line);at=hist.length;print(prompt_()+' '+line);const w=line.split(/\s+/);await(remote?away(w):exec(w))}catch(x){root=false;print(x.message)}};
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

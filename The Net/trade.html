@@ -1,0 +1,180 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Trade and Orders</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.5 system-ui,sans-serif}input,button{font:inherit;padding:7px 10px;margin:3px}
+.t{border:1px solid #8886;border-radius:8px;padding:10px;margin:10px 0}.c{background:#fff;color:#111;font-size:22px;min-width:56px;border:2px solid #888;border-radius:6px}.c.r{color:#b00}.c.x{outline:3px solid #0b6b4a;transform:translateY(-6px)}</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style><style>.bd{display:grid;grid-template-columns:repeat(8,1fr);max-width:440px;margin:8px 0}.sq{aspect-ratio:1;display:grid;place-items:center;font-size:min(9vw,40px);cursor:pointer}.lt{background:#eed9b5}.dk{background:#a9784f}.w{color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}.b{color:#111}.last{background:#cdd26a}.sel{background:#f2d34f}.hint{box-shadow:inset 0 0 0 4px #13a074}</style></head><body>
+<h1>Trade and Orders</h1><p id="msg" role="status"></p>
+<div id="auth"><p>Sign in with your Paper Bank account.</p><input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="30"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button></div>
+<div id="app" hidden><p id="who"></p><p>Pick an item here when a button needs one: <select id="item"></select></p><section class="panel co"><h2>Order tracking</h2><div id="track"></div></section><section class="panel co"><h2>Trade window</h2><input id="tu" placeholder="Trade with (username)"><button id="tn">Start trade</button><div id="trades"></div></section><section class="panel co"><h2>Commissions board</h2><input id="cw" placeholder="What you want made"><input id="cp" placeholder="Payment ($)"><button id="cn">Post</button><div id="comms"></div></section><section class="panel co"><h2>Custom orders</h2><input id="oc" placeholder="Company ticker"><input id="ow" placeholder="What you want"><button id="on">Request</button><div id="orders"></div></section><section class="panel co"><h2>Subscriptions</h2><input id="sp" placeholder="Weekly price ($)"><input id="sk" placeholder="Member perk"><input id="sc" placeholder="Your company ticker"><button id="sn">Set membership</button><div id="subs"></div></section><section class="panel co"><h2>Autopay</h2><input id="au" placeholder="Pay to"><input id="aa" placeholder="Amount ($)"><input id="ad" placeholder="Every how many days"><button id="an">Add</button> <label><input type="checkbox" id="al">Repay my player loans on the last day</label><div id="autos"></div></section><section class="panel co"><h2>Split a bill</h2><input id="bw" placeholder="What for"><input id="ba" placeholder="Total ($)"><input id="bu" placeholder="Friends, comma separated"><button id="bn">Split with me included</button><div id="bills"></div></section><section class="panel co"><h2>Collateral loans</h2><input id="la" placeholder="Borrow ($)"><input id="lr" placeholder="Interest %"><input id="ld" placeholder="Days"><input id="ls" placeholder="Share ticker (blank = use item)"><input id="ln" placeholder="How many shares"><button id="lb">Ask for loan</button><div id="coll"></div></section><section class="panel co"><h2>Payment plans</h2><input id="pu" placeholder="Buyer"><input id="pe" placeholder="Each payment ($)"><input id="pn" placeholder="Number of payments"><button id="pb">Offer picked item</button><div id="plans"></div></section></div>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',busy=false;
+const fmt=c=>'$'+((c||0)/100).toFixed(2),TS={'.sv':'timestamp'},id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. Check your money and the Firebase rules.');return r.json()}
+async function run(f){if(busy)return;busy=true;try{$('#msg').textContent='';await f();await refresh()}catch(e){$('#msg').textContent=e.message}busy=false}
+const btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b};
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;$('#msg').textContent='';
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(()=>{})},2500)}catch(e){$('#msg').textContent=e.message}};
+async function pay(list,note){const u={};for(const[who,amt]of list){if(!amt)continue;const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};
+ u[`accounts/${who}/balance`]={'.sv':{increment:amt}};u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+ if(Object.keys(u).length)await api('','PATCH',u)}
+async function can(u,n){const a=await api('accounts/'+u);if(a.frozen)throw new Error(u+' is frozen.');if((a.balance||0)<n)throw new Error(u+' does not have enough money.')}
+// take a record only if nobody changed it first
+async function claim(path,check,next){const url=`${base}/${path}.json`,r=await fetch(url,{headers:{'X-Firebase-ETag':'true'}}),tag=r.headers.get('ETag'),x=await r.json();
+ if(!x||!check(x))throw new Error('That just changed. Try again.');
+ const w=await fetch(url,{method:next?'PUT':'DELETE',headers:{'if-match':tag},body:next?JSON.stringify(next(x)):undefined});if(!w.ok)throw new Error('That just changed. Try again.');return x}
+const restore=(p,x)=>async e=>{await api(p,'PUT',x);throw e};
+let D={},seen='';
+const val=o=>Object.entries(o||{}),cents=v=>{const n=Math.round(Number(v)*100);if(!(n>0))throw new Error('Enter an amount above 0.');return n};
+const add=n=>({'.sv':{increment:n}}),DAY=864e5,score=r=>Math.max(300,Math.min(850,600+15*(r?.ontime||0)-50*(r?.late||0)));
+const txt=i=>{const v=$(i).value.trim();if(!v)throw new Error('Fill in every box.');return v},on=(i,f)=>$(i).onclick=()=>run(f),go=(t,f)=>btn(t,()=>run(f));
+const row=(t,...b)=>{const d=h('div',t,'item');d.append(' ',...b);return d},field=p=>{const i=h('input');i.placeholder=p;return i};
+function money(u,who,amt,note){if(!amt)return;const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};u[`accounts/${who}/balance`]=add(amt);u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+const patch=u=>api('','PATCH',u),back=(p,x)=>async e=>{await api(p,'PUT',x);throw e};
+const good=(u,who,amt)=>{if(amt>=1000)u[`score/${who}/ontime`]=add(1)};
+const player=async v=>{const u=v.trim().toLowerCase();if(u===me||!/^[a-z0-9_-]{3,20}$/.test(u)||!await api('accounts/'+u))throw new Error('No other player named '+u+'.');return u};
+const boss=t=>!!D.cos[t]?.founders?.[me];
+async function pick(){const i=$('#item').value,x=i&&await api(`owned/${me}/${i}`);if(!x)throw new Error('Pick one of your items at the top.');return[i,x]}
+const share=(t,u)=>D.cos[t]?`companies/${t}/own/${u}`:`stocks/${u}/${t}`;
+const give=(u,who,c)=>{if(c.item)u[`owned/${who}/${c.id}`]=c.item;if(c.sym)u[share(c.sym,who)]=add(c.n)};
+const show=(i,l)=>{const b=$(i);if(!(b.contains(document.activeElement)&&/INPUT|SELECT/.test(document.activeElement.tagName)))b.replaceChildren(...l)};
+function draw(){const track=[];
+ show('#trades',val(D.trade).filter(([,x])=>x.a===me||x.b===me).map(([i,x])=>{const p='trade/'+i,other=x.a===me?x.b:x.a,desc=s=>[s?.money?fmt(s.money):'',...val(s?.items).map(([,n])=>n),...val(s?.shares).map(([t,n])=>n+' '+t)].filter(Boolean).join(', ')||'nothing';
+  const change=(path,v)=>patch({[`${p}/give/${me}/${path}`]:v,[p+'/ok']:null}),m=field('Money ($)'),t=field('Ticker'),n=field('Shares');
+  return row(`You give: ${desc(x.give?.[me])}. ${other} gives: ${desc(x.give?.[other])}. Accepted: ${Object.keys(x.ok||{}).join(', ')||'nobody'}`,m,go('Set money',()=>change('money',cents(m.value))),go('Add picked item',async()=>{const[k,it]=await pick();await change('items/'+k,it.name)}),t,n,go('Add shares',()=>{const q=Math.floor(Number(n.value));if(!(q>0)||!/^[A-Za-z]{1,5}$/.test(t.value))throw new Error('Enter a ticker and share count.');return change('shares/'+t.value.toUpperCase(),q)}),
+   go('Clear mine',()=>patch({[`${p}/give/${me}`]:null,[p+'/ok']:null})),go('Accept this trade',()=>trade(i,JSON.stringify(x.give||{}))),go('Cancel trade',()=>api(p,'DELETE')))}));
+ show('#comms',val(D.comm).map(([i,x])=>{const p='comm/'+i,mine=x.by===me,line=row(`${x.by} (score ${score(D.score[x.by])}) pays ${fmt(x.pay)} for: ${x.what}`);
+  const finish=w=>async()=>{const y=await claim(p,()=>true),u={};for(const[a,s]of val(y.subs))give(u,a===w?y.by:a,s);money(u,w||y.by,y.pay,w?'Commission won':'Commission refund');await patch(u).catch(back(p,y))};
+  if(mine){track.push(`Commission "${x.what}": ${val(x.subs).length} entries`);for(const[a,s]of val(x.subs))line.append(row(`${a}: ${s.item.name}`,go('Pick winner',finish(a))));line.append(go('Cancel commission',finish(null)))}
+  else if(!x.subs?.[me])line.append(go('Submit picked item',async()=>{const[k,it]=await pick();await patch({[`${p}/subs/${me}`]:{id:k,item:it},[`owned/${me}/${k}`]:null})}));else track.push(`Your entry for "${x.what}" is waiting`);return line}));
+ show('#orders',val(D.orders).filter(([,x])=>x.buyer===me||boss(x.co)).map(([i,x])=>{const p='orders/'+i,b=[],price=field('Price ($)');track.push(`Order "${x.what}" from ${x.co}: ${x.status}`);
+  if(boss(x.co)&&x.status==='requested')b.push(price,go('Quote',()=>patch({[p+'/price']:cents(price.value),[p+'/status']:'quoted'})));
+  if(x.buyer===me&&x.status==='quoted')b.push(go('Pay (held until delivery)',async()=>{await can(me,x.price);await claim(p,y=>y.status==='quoted'&&y.price===x.price,y=>({...y,status:'paid'}));const u={};money(u,me,-x.price,'Order held: '+x.co);await patch(u).catch(back(p,x))}));
+  if(boss(x.co)&&x.status==='paid')b.push(go('Deliver picked item',async()=>{const[k,it]=await pick(),y=await claim(p,y=>y.status==='paid',y=>({...y,status:'delivered'}));await patch({[`owned/${y.buyer}/${k}`]:certify(it,y.co,y.buyer),[`owned/${me}/${k}`]:null,[`companies/${y.co}/cash`]:add(y.price),[`companies/${y.co}/sales/${k}`]:{item:it.name,price:y.price,buyer:y.buyer,ts:TS}}).catch(back(p,y))}));
+  if(x.status!=='delivered')b.push(go('Cancel order',async()=>{const y=await claim(p,y=>y.status!=='delivered'),u={};if(y.status==='paid')money(u,y.buyer,y.price,'Order refund');if(Object.keys(u).length)await patch(u).catch(back(p,y))}));
+  return row(`${x.buyer} → ${x.co}: ${x.what}${x.price?' for '+fmt(x.price):''} (${x.status})`,...b)}));
+ show('#subs',val(D.cos).filter(([,k])=>k.plan).map(([t,k])=>{const s=k.subs?.[me];return row(`${t}: ${fmt(k.plan.price)} a week. ${s?'You are a member. Perk: '+k.plan.perk:val(k.subs).length+' members'}`,s?go('Cancel membership',()=>api(`companies/${t}/subs/${me}`,'DELETE')):go('Join',async()=>{await can(me,k.plan.price);const u={[`companies/${t}/subs/${me}`]:{price:k.plan.price,next:Date.now()+7*DAY},[`companies/${t}/cash`]:add(k.plan.price)};money(u,me,-k.plan.price,t+' membership');await patch(u)}))}));
+ show('#autos',val(D.auto).map(([i,x])=>row(`${fmt(x.amt)} to ${x.to} every ${x.days} days, next ${new Date(x.next).toLocaleDateString()}`,go('Stop',()=>api(`auto/${me}/${i}`,'DELETE')))));$('#al').checked=!!D.autoloan;
+ show('#bills',val(D.bills).filter(([,x])=>x.by===me||me in x.who).map(([i,x])=>row(`${x.by}: ${x.what}, ${fmt(x.each)} each. ${val(x.who).map(([u,p])=>u+(p?' ✓':' owes')).join(', ')}`,...(x.who[me]===false?[go('Pay my share',async()=>{await can(me,x.each);await claim(`bills/${i}/who`,w=>w[me]===false,w=>({...w,[me]:true}));const u={};money(u,me,-x.each,x.what);money(u,x.by,x.each,x.what);if(Date.now()-x.ts<3*DAY)good(u,me,x.each);await patch(u).catch(back(`bills/${i}/who/${me}`,false))})]:x.by===me?[go('Remove',()=>api('bills/'+i,'DELETE'))]:[]))));
+ show('#coll',val(D.coll).map(([i,x])=>{const p='coll/'+i,owe=Math.round(x.amt*(1+x.rate/100)),c=x.col,b=[],due=x.due&&x.due<Date.now();
+  const end=(who,check,extra)=>async()=>{const y=await claim(p,check),u={};give(u,who,y.col);extra?.(u,y);await patch(u).catch(back(p,y))};
+  if(!x.lender)b.push(x.borrower===me?go('Cancel',end(me,y=>!y.lender)):go('Lend',async()=>{await can(me,x.amt);await claim(p,y=>!y.lender,y=>({...y,lender:me,due:Date.now()+y.days*DAY}));const u={};money(u,me,-x.amt,'Collateral loan');money(u,x.borrower,x.amt,'Collateral loan');await patch(u).catch(back(p,x))}));
+  else if(x.borrower===me&&!due)b.push(go('Repay',async()=>{await can(me,owe);await end(me,y=>y.lender,(u,y)=>{money(u,me,-owe,'Loan repaid');money(u,y.lender,owe,'Loan repaid');good(u,me,owe)})()}));
+  else if(x.lender===me&&due)b.push(go('Keep collateral',end(me,y=>y.due<Date.now(),(u,y)=>u[`score/${y.borrower}/late`]=add(1))));
+  return row(`${x.borrower} (score ${score(D.score[x.borrower])}) wants ${fmt(x.amt)} at ${x.rate}% for ${x.days} days. Puts up ${c.item?c.item.name:c.n+' '+c.sym}.${x.lender?` Lender ${x.lender}, owes ${fmt(owe)}${due?' OVERDUE':''}.`:''}`,...b)}));
+ show('#plans',val(D.plans).filter(([,x])=>x.seller===me||x.buyer===me).map(([i,x])=>{const p='plans/'+i,late=x.paid&&x.next+DAY<Date.now(),b=[];track.push(`Payment plan for ${x.col.item.name}: ${x.paid||0} of ${x.n} paid`);
+  if(x.buyer===me&&(x.paid||0)<x.n)b.push(go('Pay installment',async()=>{await can(me,x.each);const y=await claim(p,y=>(y.paid||0)===(x.paid||0),y=>({...y,paid:(y.paid||0)+1,next:(y.paid?y.next:Date.now())+7*DAY})),u={};money(u,me,-x.each,'Installment');money(u,y.seller,x.each,'Installment');if(y.paid)u[`score/${me}/${late?'late':'ontime'}`]=add(1);if((y.paid||0)+1>=y.n){u[p]=null;give(u,me,y.col)}await patch(u).catch(back(p,y))}));
+  if(x.seller===me&&(!x.paid||late))b.push(go('Take item back',async()=>{const y=await claim(p,y=>(y.paid||0)===(x.paid||0)),u={};give(u,me,y.col);await patch(u).catch(back(p,y))}));
+  return row(`${x.seller} → ${x.buyer}: ${x.col.item.name}, ${x.n} weekly payments of ${fmt(x.each)}, ${x.paid||0} paid${late?' LATE':''}`,...b)}));
+ show('#track',track.length?track.map(t=>h('div',t)):[h('div','Nothing in progress.')])}
+async function trade(i,offer){const p='trade/'+i,same=x=>JSON.stringify(x.give||{})===offer;
+ const x=await claim(p,same,y=>({...y,ok:{...y.ok,[me]:true}}));const other=x.a===me?x.b:x.a;if(!x.ok?.[other])return;
+ const y=await claim(p,same),u={};try{for(const[from,to]of[[y.a,y.b],[y.b,y.a]]){const g=y.give?.[from]||{};if(g.money){await can(from,g.money);money(u,from,-g.money,'Trade');money(u,to,g.money,'Trade')}
+  for(const k in g.items||{}){const it=await api(`owned/${from}/${k}`);if(!it)throw new Error(from+' no longer has an offered item.');u[`owned/${from}/${k}`]=null;u[`owned/${to}/${k}`]=it}
+  for(const[t,n]of val(g.shares)){if((await api(share(t,from))||0)<n)throw new Error(from+' does not have enough '+t+'.');u[share(t,from)]=add(-n);u[share(t,to)]=add(n)}}
+  if(Object.keys(u).length)await patch(u)}catch(e){await api(p,'PUT',{...y,ok:null});throw e}}
+// automatic payments run while this page is open
+async function autopay(){const now=Date.now();
+ for(const[i,x]of val(D.auto))if(x.next<=now&&(D.bal>=x.amt)){await claim(`auto/${me}/${i}`,y=>y.next===x.next,y=>({...y,next:now+y.days*DAY}));const u={};money(u,me,-x.amt,'Autopay');money(u,x.to,x.amt,'Autopay');good(u,me,x.amt);await patch(u);return}
+ for(const[t,k]of val(D.cos)){const s=k.subs?.[me];if(!s||s.next>now)continue;const p=`companies/${t}/subs/${me}`;if(D.bal<s.price){await api(p,'DELETE');return}await claim(p,y=>y.next===s.next,y=>({...y,next:now+7*DAY}));const u={[`companies/${t}/cash`]:add(s.price)};money(u,me,-s.price,t+' membership');await patch(u);return}
+ if(D.autoloan)for(const[i,l]of val(D.p2p)){const owe=Math.round(l.amt*(1+l.rate/100));if(l.borrower!==me||l.due-now>DAY||D.bal<owe)continue;const y=await claim('p2p/'+i,y=>y.borrower===me),u={};money(u,me,-owe,'Loan autopay');money(u,y.lender,owe,'Loan repaid');if(!y.late)u[`score/${me}/ontime`]=add(1);await patch(u).catch(back('p2p/'+i,y));return}}
+async function refresh(){const keys=['trade','comm','orders','companies','auto/'+me,'bills','coll','plans','score','owned/'+me,'p2p','autoloan/'+me],r=await Promise.all([...keys,'accounts/'+me].map(p=>api(p)));
+ const[trade_,comm,orders,cos,auto,bills,coll,plans,sc,own,p2p,autoloan,a]=r;D={trade:trade_,comm,orders,cos:cos||{},auto,bills,coll,plans,score:sc||{},p2p,autoloan,bal:a.balance||0};
+ $('#who').textContent=`${me}: ${fmt(D.bal)} · credit score ${score(D.score[me])}`;await autopay().catch(()=>{});
+ const s=$('#item'),v=s.value,opts=val(own),sig=opts.map(o=>o[0]).join();if(s.dataset.sig!==sig){s.dataset.sig=sig;s.replaceChildren(...opts.map(([i,x])=>new Option(x.name,i)));s.value=v||s.options[0]?.value}
+ const key=JSON.stringify([r,Math.floor(Date.now()/6e4)]);if(key!==seen){seen=key;draw()}}
+on('#tn',async()=>api('trade/'+id(),'PUT',{a:me,b:await player(txt('#tu'))}));
+on('#cn',async()=>{const pay=cents($('#cp').value),what=txt('#cw');await can(me,pay);const u={['comm/'+id()]:{by:me,what,pay}};money(u,me,-pay,'Commission held');await patch(u)});
+on('#on',async()=>{const co=txt('#oc').toUpperCase();if(!D.cos[co]||boss(co))throw new Error('Enter another company ticker.');await api('orders/'+id(),'PUT',{co,buyer:me,what:txt('#ow'),status:'requested'})});
+on('#sn',async()=>{const t=txt('#sc').toUpperCase();if(!boss(t))throw new Error('You must be a founder of that company.');await api(`companies/${t}/plan`,'PUT',{price:cents($('#sp').value),perk:txt('#sk')})});
+on('#an',async()=>{const to=await player(txt('#au')),days=Math.floor(Number($('#ad').value));if(!(days>0))throw new Error('Enter the number of days.');await api(`auto/${me}/${id()}`,'PUT',{to,amt:cents($('#aa').value),days,next:Date.now()+days*DAY})});
+$('#al').onchange=()=>run(()=>api('autoloan/'+me,'PUT',$('#al').checked));
+on('#bn',async()=>{const who={},total=cents($('#ba').value),what=txt('#bw');for(const n of txt('#bu').split(','))who[await player(n)]=false;await api('bills/'+id(),'PUT',{by:me,what,each:Math.ceil(total/(Object.keys(who).length+1)),who,ts:TS})});
+on('#lb',async()=>{const amt=cents($('#la').value),rate=Number($('#lr').value),days=Number($('#ld').value);if(!(rate>=0&&rate<=100&&days>0&&days<=30))throw new Error('Interest is 0-100% and days 1-30.');
+ const t=$('#ls').value.trim().toUpperCase(),u={};let col;if(t){const n=Math.floor(Number($('#ln').value));if(!(n>0)||(await api(share(t,me))||0)<n)throw new Error('You do not own that many.');col={sym:t,n};u[share(t,me)]=add(-n)}else{const[k,item]=await pick();col={id:k,item};u[`owned/${me}/${k}`]=null}
+ u['coll/'+id()]={borrower:me,amt,rate,days,col};await patch(u)});
+on('#pb',async()=>{const buyer=await player(txt('#pu')),n=Math.floor(Number($('#pn').value)),each=cents($('#pe').value);if(!(n>1&&n<=52))throw new Error('Use 2 to 52 payments.');const[k,item]=await pick();await patch({['plans/'+id()]:{seller:me,buyer,each,n,col:{id:k,item}},[`owned/${me}/${k}`]:null})});
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

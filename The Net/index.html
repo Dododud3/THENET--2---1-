@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>The Net</title>
+<style>body{font-family:system-ui,sans-serif;max-width:460px;margin:15vh auto;padding:0 16px;text-align:center}input,button{padding:10px;margin:4px}input{width:100%;box-sizing:border-box}</style></head><body>
+<h1>The Net</h1><p id="s">Checking for updates…</p>
+<div id="f" hidden><input id="u" placeholder="https://your-project-default-rtdb.firebaseio.com"><button id="g">Start</button></div>
+<script>
+(()=>{
+const $=id=>document.getElementById(id),get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const read=async(base,p)=>{const r=await fetch(`${base}/${p}.json`,{cache:'no-store'});if(!r.ok)throw new Error('The database refused the request. Check the release rule.');return r.json()};
+function boot(rel,base){
+ const files=Object.fromEntries(rel.files.map(x=>[x.n,x.c])),inline=(html,name)=>html.split('<script src="'+name+'"><\/script>').join('<script>'+files[name]+'<\/script>');
+ files['net.js']=files['net.js'].split('location.pathname').join('(window.NET_PAGE||location.pathname)');
+ files['menu.js']=files['menu.js'].split("{src:'chat.html'}").join("{srcdoc:window.netPage('chat.html')}");
+ const link="document.addEventListener('click',e=>{const a=e.target.closest&&e.target.closest('a[href^=\"paper-bank.html\"]');if(a){e.preventDefault();window.parent.postMessage({net:'go',tab:'Bank'},'*')}},true);";
+ window.netPage=name=>{const tag='<script>window.NET_PAGE='+JSON.stringify(name)+';'+link+'<\/script>';return inline(files[name]||'<p>Missing page.</p>','net.js').replace(/<head>|<meta charset="utf-8">/i,m=>m+tag)};
+ let main=files['OPEN-THIS-TO-ENTER-THE-ENTIRE-NET.html'];
+ main=inline(inline(main,'net.js'),'menu.js').split('f.src=src;').join('f.srcdoc=window.netPage(file);').replace('</head>','<style>#full{display:none!important}</style></head>');
+ document.open();document.write(main);document.close();
+ setInterval(async()=>{try{if(await read(base,'release/v')!==rel.v)location.reload()}catch(e){}},60000)}
+async function start(base){
+ let rel=null;try{rel=JSON.parse(get('net_release'))}catch(e){}
+ try{const v=await read(base,'release/v');if(!v)throw new Error('No version has been published yet.');
+  if(!rel||rel.v!==v){$('s').textContent='Downloading the newest version…';rel=await read(base,'release');put('net_release',JSON.stringify(rel))}
+ }catch(e){if(!rel){$('s').textContent=e.message;$('f').hidden=false;return}}
+ put('net_release_db',base);if(!get('pb_db'))put('pb_db',base);boot(rel,base)}
+$('g').onclick=()=>{const b=$('u').value.trim().replace(/\/+$/,'');if(!/^https:\/\/[^/]+\.(firebaseio\.com|firebasedatabase\.app)$/.test(b)){$('s').textContent='Enter your Firebase database URL.';return}$('s').textContent='Checking…';start(b)};
+const saved=get('net_release_db')||get('pb_db');if(saved)start(saved.replace(/\/+$/,''));else{$('s').textContent='Enter your database address once.';$('f').hidden=false}
+})();
+</script></body></html>

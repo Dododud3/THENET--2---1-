@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio and Inventory</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.5 system-ui,sans-serif}input,button{font:inherit;padding:7px 10px;margin:3px}
+.t{border:1px solid #8886;border-radius:8px;padding:10px;margin:10px 0}.c{background:#fff;color:#111;font-size:22px;min-width:56px;border:2px solid #888;border-radius:6px}.c.r{color:#b00}.c.x{outline:3px solid #0b6b4a;transform:translateY(-6px)}</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style><style>.bd{display:grid;grid-template-columns:repeat(8,1fr);max-width:440px;margin:8px 0}.sq{aspect-ratio:1;display:grid;place-items:center;font-size:min(9vw,40px);cursor:pointer}.lt{background:#eed9b5}.dk{background:#a9784f}.w{color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}.b{color:#111}.last{background:#cdd26a}.sel{background:#f2d34f}.hint{box-shadow:inset 0 0 0 4px #13a074}</style></head><body>
+<h1>Studio and Inventory</h1><p id="msg" role="status"></p>
+<div id="auth"><p>Sign in with your Paper Bank account.</p><input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="30"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button></div>
+<div id="app" hidden><p id="who"></p><section class="panel co"><h2>Paper shop</h2><select id="kind"><option value="art">Art paper</option><option value="mus">Music sheets</option></select><select id="tier"><option value="1">Basic</option><option value="2">Premium</option><option value="3">Best</option></select><input id="qty" type="number" min="1" value="10"><button id="buy">Buy</button><div id="stock"></div></section>
+<section class="panel co"><h2>Art studio</h2><select id="at"><option value="1">Basic editor</option><option value="2">Premium editor</option><option value="3">Best editor</option></select><br><select id="simple"><option value="#111111">Black</option><option value="#e53935">Red</option><option value="#1e88e5">Blue</option><option value="#43a047">Green</option><option value="#fdd835">Yellow</option><option value="#8e24aa">Purple</option></select>
+<span data-t="2"><input type="color" id="col"> Size <input type="range" id="size" min="1" max="40" value="4"><select id="tool"><option>pen</option><option>eraser</option><option>fill</option></select><button id="undo">Undo</button></span><span data-t="3">Opacity <input type="range" id="alpha" min="0.1" max="1" step="0.1" value="1"><label><input type="checkbox" id="mirror">Mirror</label></span><br>
+<canvas id="cv" width="400" height="300" style="background:#fff;max-width:100%;touch-action:none;border:1px solid"></canvas><br><input id="an" placeholder="Name your art"><button id="asave">Save (uses 1 paper)</button><button id="aclear">Clear</button></section>
+<section class="panel co"><h2>Music studio</h2><select id="mt"><option value="1">Basic editor</option><option value="2">Premium editor</option><option value="3">Best editor</option></select><span data-m="2"> Sound <select id="wave"><option>sine</option><option>square</option><option>triangle</option><option>sawtooth</option></select> Speed <input type="range" id="bpm" min="60" max="220" value="120"></span><span data-m="3"> Track <select id="trk"><option value="0">Melody</option><option value="1">Harmony</option><option value="2">Bass</option><option value="3">Drums</option></select></span><div id="grid" style="overflow:auto"></div><button id="play">Play</button><button id="mclear">Clear</button><input id="mn" placeholder="Name your song"><button id="msave">Save (uses 1 sheet)</button></section>
+<section class="panel co"><h2>Inventory</h2><select id="filter"><option value="">Everything</option><option>Art</option><option>Music</option><option>Code</option><option>Other</option></select><pre id="code" style="white-space:pre-wrap"></pre><div id="inv"></div></section></div>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',busy=false;
+const fmt=c=>'$'+((c||0)/100).toFixed(2),TS={'.sv':'timestamp'},id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. Check your money and the Firebase rules.');return r.json()}
+async function run(f){if(busy)return;busy=true;try{$('#msg').textContent='';await f();await refresh()}catch(e){$('#msg').textContent=e.message}busy=false}
+const btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b};
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;$('#msg').textContent='';
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(()=>{})},2500)}catch(e){$('#msg').textContent=e.message}};
+async function pay(list,note){const u={};for(const[who,amt]of list){if(!amt)continue;const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};
+ u[`accounts/${who}/balance`]={'.sv':{increment:amt}};u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+ if(Object.keys(u).length)await api('','PATCH',u)}
+async function can(u,n){const a=await api('accounts/'+u);if(a.frozen)throw new Error(u+' is frozen.');if((a.balance||0)<n)throw new Error(u+' does not have enough money.')}
+// take a record only if nobody changed it first
+async function claim(path,check,next){const url=`${base}/${path}.json`,r=await fetch(url,{headers:{'X-Firebase-ETag':'true'}}),tag=r.headers.get('ETag'),x=await r.json();
+ if(!x||!check(x))throw new Error('That just changed. Try again.');
+ const w=await fetch(url,{method:next?'PUT':'DELETE',headers:{'if-match':tag},body:next?JSON.stringify(next(x)):undefined});if(!w.ok)throw new Error('That just changed. Try again.');return x}
+const restore=(p,x)=>async e=>{await api(p,'PUT',x);throw e};
+const add=n=>({'.sv':{increment:n}}),val=o=>Object.entries(o||{}),go=(t,f)=>btn(t,()=>run(f));
+const row=(t,...b)=>{const d=h('div',t,'item');d.append(' ',...b);return d};
+function money(u,amt,note){const k=id(),r={type:'remove',from:me,to:null,amt,note,ts:TS};u[`accounts/${me}/balance`]=add(-amt);u[`history/${me}/${k}`]=r;u['ledger/'+k]=r;u['treasury/balance']=add(amt)}
+let own={},sup={},seen='';
+const COST=[0,...window.CFG().paper],cv=$('#cv'),g=cv.getContext('2d'),white=()=>{g.globalAlpha=1;g.fillStyle='#fff';g.fillRect(0,0,400,300)};white();
+let undo=[],from=null,snap=null,cells=new Set();
+const at=()=>+$('#at').value,tool=()=>at()<2?'pen':$('#tool').value;
+function tiers(){document.querySelectorAll('[data-t]').forEach(e=>e.hidden=at()<+e.dataset.t);$('#simple').hidden=at()>1;const s=$('#tool'),v=s.value;s.replaceChildren(...['pen','eraser','fill',...(at()>2?['line','rect','circle','spray']:[])].map(n=>new Option(n)));if([...s.options].some(o=>o.value===v))s.value=v}
+$('#at').onchange=()=>{tiers();white();undo=[]};tiers();
+const pos=e=>{const r=cv.getBoundingClientRect();return[(e.clientX-r.left)*400/r.width,(e.clientY-r.top)*300/r.height]};
+function fill(x,y,hex){const d=g.getImageData(0,0,400,300),p=d.data,start=((y|0)*400+(x|0))*4,old=[p[start],p[start+1],p[start+2]],nw=[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16));if(old.every((v,i)=>v===nw[i]))return;
+ const st=[[x|0,y|0]];while(st.length){const[a,b]=st.pop();if(a<0||b<0||a>399||b>299)continue;const i=(b*400+a)*4;if(!old.every((v,j)=>Math.abs(p[i+j]-v)<24))continue;nw.forEach((v,j)=>p[i+j]=v);st.push([a+1,b],[a-1,b],[a,b+1],[a,b-1])}g.putImageData(d,0,0)}
+function stroke(a,b){const t=tool(),c=at()<2?$('#simple').value:$('#col').value,size=at()<2?4:+$('#size').value;g.strokeStyle=g.fillStyle=t==='eraser'?'#ffffff':c;g.lineWidth=size;g.lineCap='round';g.globalAlpha=at()>2&&t!=='eraser'?+$('#alpha').value:1;
+ const draw=(p,q)=>{g.beginPath();if(t==='rect')g.rect(p[0],p[1],q[0]-p[0],q[1]-p[1]);else if(t==='circle')g.arc(p[0],p[1],Math.hypot(q[0]-p[0],q[1]-p[1]),0,7);else if(t==='spray'){for(let i=0;i<25;i++)g.fillRect(q[0]+(Math.random()-.5)*size*3,q[1]+(Math.random()-.5)*size*3,1.5,1.5);return}else{g.moveTo(...p);g.lineTo(...q)}g.stroke()};
+ draw(a,b);if(at()>2&&$('#mirror').checked)draw([400-a[0],a[1]],[400-b[0],b[1]])}
+const shape=()=>['line','rect','circle'].includes(tool());
+cv.onpointerdown=e=>{undo.push(g.getImageData(0,0,400,300));if(undo.length>20)undo.shift();const p=pos(e);if(tool()==='fill')return fill(...p,$('#col').value);cv.setPointerCapture(e.pointerId);from=p;snap=undo.at(-1);if(!shape())stroke(p,p)};
+cv.onpointermove=e=>{if(!from)return;const p=pos(e);if(shape()){g.putImageData(snap,0,0);stroke(from,p)}else{stroke(from,p);from=p}};
+cv.onpointerup=cv.onpointercancel=()=>from=null;
+$('#undo').onclick=()=>{const d=undo.pop();if(d)g.putImageData(d,0,0)};$('#aclear').onclick=white;
+const mt=()=>+$('#mt').value,steps=()=>[0,8,16,32][mt()],rows=()=>mt()>2?15:8,SCALE=[0,2,4,5,7,9,11];
+function grid(){document.querySelectorAll('[data-m]').forEach(e=>e.hidden=mt()<+e.dataset.m);const t=mt()>2?+$('#trk').value:0,table=h('table');
+ for(let r=rows()-1;r>=0;r--){const tr=h('tr');for(let s=0;s<steps();s++){const k=`${t}-${r}-${s}`,b=h('button',' ','c');b.style.cssText=`width:18px;height:18px;padding:0;background:${cells.has(k)?'#f2b134':'#8883'}`;b.onclick=()=>{cells.has(k)?cells.delete(k):cells.add(k);grid()};const td=h('td');td.append(b);tr.append(td)}table.append(tr)}$('#grid').replaceChildren(table)}
+$('#mt').onchange=()=>{cells.clear();grid()};$('#trk').onchange=grid;$('#mclear').onclick=()=>{cells.clear();grid()};grid();
+function play(song){const a=new AudioContext(),len=30/song.bpm;for(const k of song.cells.split(',')){const[t,r,s]=k.split('-').map(Number),o=a.createOscillator(),v=a.createGain(),at=a.currentTime+.05+s*len;
+  o.type=t===3?'square':song.wave;o.frequency.value=t===3?50+r*30:261.6*2**((SCALE[r%7]+12*Math.floor(r/7)-(t===2?24:0))/12);v.gain.setValueAtTime(t===3?.08:.12,at);v.gain.exponentialRampToValueAtTime(.001,at+(t===3?.08:len));o.connect(v);v.connect(a.destination);o.start(at);o.stop(at+len)}}
+const current=()=>{if(!cells.size)throw new Error('Add some notes first.');return{bpm:mt()>1?+$('#bpm').value:120,wave:mt()>1?$('#wave').value:'sine',cells:[...cells].join(',')}};
+$('#play').onclick=()=>run(async()=>play(current()));
+async function save(key,item){const n=await api(`supplies/${me}/${key}`)||0;if(n<1)throw new Error('Buy paper for this editor first.');await api('','PATCH',{[`supplies/${me}/${key}`]:add(-1),[`owned/${me}/${id()}`]:certify(item,me,me)})}
+const nm=i=>{const v=$(i).value.trim();if(!v)throw new Error('Give it a name.');return v};
+$('#asave').onclick=()=>run(()=>save('art'+at(),{name:nm('#an'),desc:'',img:cv.toDataURL('image/png')}));
+$('#msave').onclick=()=>run(()=>save('mus'+mt(),{name:nm('#mn'),desc:'♫ song',song:current()}));
+$('#buy').onclick=()=>run(async()=>{const q=Math.floor(+$('#qty').value),t=+$('#tier').value;if(!(q>0&&q<=10000))throw new Error('Buy 1 to 10000.');const art=SK.points(me,'Artist'),cost=Math.max(1,Math.round(q*COST[t]*(1-.1*art)));await can(me,cost);const u={[`supplies/${me}/${$('#kind').value+t}`]:add(q)};money(u,cost,'Paper');await api('','PATCH',u)});
+const type=x=>x.img?'Art':x.song||x.desc?.startsWith('♪')?'Music':x.codeId?'Code':'Other';
+function inv(){const f=$('#filter').value;$('#inv').replaceChildren(...val(own).filter(([,x])=>!f||type(x)===f).map(([i,x])=>{const d=row(`${type(x)}: ${x.name}`);
+ if(x.img?.startsWith('data:image/')){const m=h('img');m.src=x.img;m.style.width='120px';d.prepend(m)}
+ if(x.song)d.append(go('Play',async()=>play(x.song)));else if(x.desc?.startsWith('♪'))d.append(go('Play',async()=>playTune(x.desc.slice(1))));
+ if(x.codeId)d.append(go('View code',async()=>{$('#code').textContent=(await api('codes/'+x.codeId))?.code||'No code found.'}));
+ else{const p=h('input');p.placeholder='Price ($)';d.append(p,go('Sell on Market',async()=>{const price=Math.round(+p.value*100);if(!(price>0))throw new Error('Enter a price.');await api('','PATCH',{['items/'+i]:{...x,price,seller:me},[`owned/${me}/${i}`]:null})}))}return d}))}
+$('#filter').onchange=inv;
+async function refresh(){const[a,o,s]=await Promise.all(['accounts/','owned/','supplies/'].map(p=>api(p+me)));own=o||{};sup=s||{};$('#who').textContent=`${me}: ${fmt(a.balance)}`;
+ $('#stock').textContent=[['art','Art paper'],['mus','Music sheets']].map(([k,n])=>`${n}: ${sup[k+1]||0} basic, ${sup[k+2]||0} premium, ${sup[k+3]||0} best`).join(' · ');
+ const key=JSON.stringify(own);if(key!==seen&&!document.activeElement?.matches('#inv input')){seen=key;inv()}}
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>

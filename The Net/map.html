@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><script src="net.js"></script><meta name="viewport" content="width=device-width,initial-scale=1"><title>Town Map</title>
+<style>:root{color-scheme:light dark}body{margin:0 auto;max-width:720px;padding:16px;font:15px/1.5 system-ui,sans-serif}input,button{font:inherit;padding:7px 10px;margin:3px}
+.t{border:1px solid #8886;border-radius:8px;padding:10px;margin:10px 0}.c{background:#fff;color:#111;font-size:22px;min-width:56px;border:2px solid #888;border-radius:6px}.c.r{color:#b00}.c.x{outline:3px solid #0b6b4a;transform:translateY(-6px)}</style><style>
+:root{--a:#0f8a62}body{font:15px/1.55 ui-rounded,"Segoe UI",system-ui,sans-serif}
+h1{background:linear-gradient(120deg,#0b4d39,#13a074);color:#fff;padding:18px 20px;border-radius:14px}
+h2{border-left:4px solid var(--a);padding-left:8px}
+input,textarea,select{border-radius:10px;border:1px solid #8887}
+button:not(.c){background:var(--a);color:#fff;border:0;border-radius:10px;padding:8px 14px;font-weight:600;cursor:pointer}
+button:not(.c):hover{filter:brightness(1.12)}:focus-visible{outline:3px solid #f2b134}
+section,.t,.co,.item{border-radius:14px;box-shadow:0 2px 10px #0002}
+.co,.item{border:1px solid #8884;padding:12px;margin:10px 0}.co h3{margin:0 0 4px;color:var(--a)}
+</style><style>.bd{display:grid;grid-template-columns:repeat(8,1fr);max-width:440px;margin:8px 0}.sq{aspect-ratio:1;display:grid;place-items:center;font-size:min(9vw,40px);cursor:pointer}.lt{background:#eed9b5}.dk{background:#a9784f}.w{color:#fff;text-shadow:0 0 3px #000,0 0 2px #000}.b{color:#111}.last{background:#cdd26a}.sel{background:#f2d34f}.hint{box-shadow:inset 0 0 0 4px #13a074}</style></head><body>
+<style>#map{display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:18px;background:repeating-linear-gradient(#6fae5c 0 118px,#8a8f98 118px 136px);padding:16px;border-radius:16px}.lot{background:#fff8ec;color:#222;border-radius:12px;text-align:center;padding:8px;cursor:pointer;box-shadow:0 6px 0 #0004;height:96px;overflow:hidden}.lot b{font-size:34px;display:block}.sale{outline:4px solid #e53935}</style><h1>Town Map</h1><p id="msg" role="status"></p>
+<div id="auth"><p>Sign in with your Paper Bank account.</p><input id="db" placeholder="https://your-project-default-rtdb.firebaseio.com" size="30"><input id="un" placeholder="Username"><input id="pw" type="password" placeholder="Password"><button id="go">Sign in</button></div>
+<div id="app" hidden><p id="who"></p><div id="map"></div></div>
+<script>
+const $=s=>document.querySelector(s),h=(t,x,c)=>{const e=document.createElement(t);if(x!=null)e.textContent=x;if(c)e.className=c;return e};
+const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}},put=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+let base='',me='',busy=false;
+const fmt=c=>'$'+((c||0)/100).toFixed(2),TS={'.sv':'timestamp'},id=()=>Date.now()+Math.random().toString(36).slice(2,6);
+async function api(p,m,b){const r=await fetch(`${base}/${p}.json`,{method:m||'GET',body:b===undefined?undefined:JSON.stringify(b)});
+ if(!r.ok)throw new Error('The database refused that. Check your money and the Firebase rules.');return r.json()}
+async function run(f){if(busy)return;busy=true;try{$('#msg').textContent='';await f();await refresh()}catch(e){$('#msg').textContent=e.message}busy=false}
+const btn=(t,f)=>{const b=h('button',t);b.onclick=f;return b};
+$('#db').value=get('pb_db');$('#un').value=get('pb_user');
+$('#go').onclick=async()=>{try{base=$('#db').value.trim().replace(/\/+$/,'');const u=$('#un').value.trim().toLowerCase();
+ if(!base.startsWith('https://')||!/^[a-z0-9_-]{3,20}$/.test(u))throw new Error('Enter your database URL and username.');
+ const a=await api('auth/'+u);if(!a)throw new Error('No account with that name.');
+ const e=new TextEncoder(),k=await crypto.subtle.importKey('raw',e.encode($('#pw').value),'PBKDF2',false,['deriveBits']);
+ const b=await crypto.subtle.deriveBits({name:'PBKDF2',salt:e.encode(a.salt),iterations:100000,hash:'SHA-256'},k,256);
+ if(btoa(String.fromCharCode(...new Uint8Array(b)))!==a.hash)throw new Error('Wrong password.');
+ me=u;put('pb_db',base);put('pb_user',u);$('#pw').value='';await refresh();$('#auth').hidden=true;$('#app').hidden=false;$('#msg').textContent='';
+ setInterval(()=>{if(!busy&&!document.hidden)refresh().catch(()=>{})},2500)}catch(e){$('#msg').textContent=e.message}};
+async function pay(list,note){const u={};for(const[who,amt]of list){if(!amt)continue;const k=id(),r={type:amt<0?'remove':'issue',from:amt<0?who:null,to:amt<0?null:who,amt:Math.abs(amt),note,ts:TS};
+ u[`accounts/${who}/balance`]={'.sv':{increment:amt}};u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+ if(Object.keys(u).length)await api('','PATCH',u)}
+async function can(u,n){const a=await api('accounts/'+u);if(a.frozen)throw new Error(u+' is frozen.');if((a.balance||0)<n)throw new Error(u+' does not have enough money.')}
+// take a record only if nobody changed it first
+async function claim(path,check,next){const url=`${base}/${path}.json`,r=await fetch(url,{headers:{'X-Firebase-ETag':'true'}}),tag=r.headers.get('ETag'),x=await r.json();
+ if(!x||!check(x))throw new Error('That just changed. Try again.');
+ const w=await fetch(url,{method:next?'PUT':'DELETE',headers:{'if-match':tag},body:next?JSON.stringify(next(x)):undefined});if(!w.ok)throw new Error('That just changed. Try again.');return x}
+const restore=(p,x)=>async e=>{await api(p,'PUT',x);throw e};
+const add=n=>({'.sv':{increment:n}}),val=o=>Object.entries(o||{}),go=(t,f)=>btn(t,()=>run(f));
+const row=(t,...b)=>{const d=h('div',t,'item');d.append(' ',...b);return d};
+function money(u,amt,note){const k=id(),r={type:'remove',from:me,to:null,amt,note,ts:TS};u[`accounts/${me}/balance`]=add(-amt);u[`history/${me}/${k}`]=r;u['ledger/'+k]=r;u['treasury/balance']=add(amt)}
+function pay(u,who,amt,note){const k=id(),r={type:'issue',from:null,to:who,amt,note,ts:TS};u[`accounts/${who}/balance`]=add(amt);u[`history/${who}/${k}`]=r;u['ledger/'+k]=r}
+const goTab=tab=>window.parent.postMessage({net:'go',tab},'*'),pic=src=>{const m=h('img');m.src=src;m.style.cssText='max-width:140px;background:#fff;border-radius:8px;display:block';return m};
+const isImg=x=>x?.img?.startsWith('data:image/'),score=r=>Math.max(300,Math.min(850,600+15*(r?.ontime||0)-50*(r?.late||0)));
+let seen='';
+async function refresh(){const[homes,acc,cos]=await Promise.all(['homes','accounts','companies'].map(p=>api(p)));const key=JSON.stringify([homes,Object.keys(acc||{}),Object.keys(cos||{})]);if(key===seen)return;seen=key;
+ const lot=(icon,text,f,cls)=>{const d=h('div',null,'lot '+(cls||''));d.append(h('b',icon),h('div',text));d.onclick=f;return d};
+ $('#map').replaceChildren(...[['🏦','Bank','Bank'],['⚖️','Court','Court'],['🌳','Park','Park'],['🎪','Festival','Festival']].map(([i,t,tab])=>lot(i,t,()=>goTab(tab))),
+  ...Object.keys(cos||{}).filter(t=>t!=='ADS').map(t=>lot('🏪',cos[t].style?.sign||t,()=>goTab('Street'))),
+  ...Object.keys(acc||{}).map(u=>{const x=homes?.[u],n=1+Object.keys(x?._rooms||{}).filter(k=>+k).length,sale=x?._price;return lot(n>2?'🏰':n>1?'🏡':'🏠',`${u}${u===me?' (you)':''}${sale?' · '+fmt(sale):''}`,()=>{put('net_visit',u);goTab('Home')},sale?'sale':'')}))}
+</script><script>
+// Pop-up ads. Only the outer page shows them, so the dashboard never shows two.
+(() => {
+  if (window !== window.top) return;
+  const get = k => { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } };
+  let box = null;
+  async function pop() {
+    const base = get('pb_db') || get('rl_db');
+    if (!base.startsWith('https://') || box || document.hidden || get('net_mute')) return;
+    let list = [];
+    try { list = Object.values(await (await fetch(base.replace(/\/+$/, '') + '/ads.json')).json() || {}).filter(a => a && a.title); } catch (e) { return; }
+    if (!list.length || box) return;
+    const ad = list[Math.floor(Math.random() * list.length)];
+    const el = (t, x, css) => { const n = document.createElement(t); n.textContent = x; if (css) n.style.cssText = css; return n; };
+    box = el('div', '', 'position:fixed;right:12px;bottom:12px;z-index:9999;width:min(280px,80vw);background:#fffbe8;color:#222;border:2px solid #d99a00;border-radius:12px;padding:12px;box-shadow:0 6px 24px #0005;font:14px/1.4 system-ui,sans-serif;overflow-wrap:anywhere');
+    const x = el('button', '\u2715', 'float:right;border:0;background:none;color:#222;cursor:pointer;font-size:14px;padding:2px 6px');
+    x.setAttribute('aria-label', 'Close ad');
+    const close = () => { box?.remove(); box = null; };
+    x.onclick = close;
+    box.append(x, el('small', 'Ad from ' + ad.by), el('div', ad.title, 'font-weight:700;margin:4px 0'), el('div', ad.text || ''));
+    if (typeof ad.img === 'string' && ad.img.startsWith('data:image/')) { const m = el('img', '', 'display:block;width:100%;margin-top:6px;background:#fff;border-radius:6px'); m.src = ad.img; m.alt = 'Ad art'; box.append(m); }
+    if (ad.file?.data?.startsWith('data:')) { const l = el('a', 'Download ' + ad.file.name, 'display:block;margin-top:6px;color:#06c'); l.href = ad.file.data; l.download = ad.file.name; box.append(l); }
+    if (ad.full) Object.assign(box.style, { inset: '0', width: 'auto', overflow: 'auto', borderRadius: '0', fontSize: '22px', textAlign: 'center' });
+    document.body.append(box);
+    const mine = box; setTimeout(() => { if (box === mine && !ad.full) close(); }, 15000);
+  }
+  setTimeout(pop, 15000);
+  setInterval(() => { if (Math.random() < 0.35) pop(); }, 45000);
+})();
+</script><script>
+// one sign-in: the dashboard hands this page the session; it is never saved to disk
+(() => {
+  if (window === window.top) return;
+  const q = s => document.querySelector(s);
+  addEventListener('message', e => {
+    const m = e.data;
+    if (e.source !== parent || !m || m.net !== 'session') return;
+    const set = (s, v) => { const n = q(s); if (n) n.value = v; };
+    set('#db', m.db);
+    if (q('#acctPw')) {
+      const make = (t, f) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = t; b.onclick = f; return b; };
+      q('#acctPw').before(make('Use my account (' + m.u + ')', () => { set('#name', m.u); set('#acctPw', m.pw); }),
+        make('Chat as guest', () => { set('#name', ''); set('#acctPw', ''); q('#name')?.focus(); }));
+      return;
+    }
+    set('#un', m.u); set('#pw', m.pw);
+    q('#tIn')?.click();
+    (q('#goBtn') || q('#go'))?.click();
+  });
+  parent.postMessage({ net: 'ready' }, '*');
+})();
+</script><script>
+(() => {
+  const artKey=s=>{let n=5381;for(const c of s)n=(n*33^c.charCodeAt(0))>>>0;return n+'_'+s.length};
+  const get=k=>{try{return localStorage.getItem(k)||''}catch(e){return ''}};
+  const T={Dark:['#111814','#eee'],Light:['#fff','#111'],Forest:['#163526','#eafbe9'],Sunset:['#3b1f3f','#ffe9d6']}[get('net_theme')];
+  if(T){const s=document.createElement('style');s.textContent=`body{background:${T[0]}!important;color:${T[1]}!important}`;document.head.append(s)}
+  const F={C:262,D:294,E:330,F:349,G:392,A:440,B:494,c:523};
+  window.playTune=t=>{const a=new AudioContext();[...t].filter(n=>F[n]).forEach((n,i)=>{const o=a.createOscillator(),g=a.createGain();o.frequency.value=F[n];g.gain.value=.15;o.connect(g).connect(a.destination);o.start(a.currentTime+i*.25);o.stop(a.currentTime+i*.25+.22)})};
+  addEventListener('click',e=>{const m=e.target.textContent?.match(/\u266a([A-Gc]+)/);if(m&&e.target.children.length===0)playTune(m[1])});
+  let arts={};
+  async function mark(){const db=get('pb_db');if(!db.startsWith('https://'))return;try{arts=await(await fetch(db.replace(/\/+$/,'')+'/arts.json')).json()||{}}catch(e){return}
+    document.querySelectorAll('img[src^="data:image/"]').forEach(m=>{const a=arts[artKey(m.src)];if(!a?.og)return;const past=Object.values(a.sales||{}).map(x=>`${x.from} \u2192 ${x.to} $${(x.price/100).toFixed(2)}`);
+      let c=m.nextElementSibling;if(!c?.classList.contains('og')){c=document.createElement('small');c.className='og';c.style.display='block';m.after(c)}const t='Original by '+a.og+(past.length?'. Sales: '+past.slice(-3).join(', '):'');if(c.textContent!==t)c.textContent=t;m.title=t})}
+  setInterval(mark,4000);
+})();
+</script></body></html>
